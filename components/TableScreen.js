@@ -17,20 +17,23 @@
 // Dealer is shown with an obvious border around their card area. When a player
 //   slides, their fan flips to "SLID".
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, Pressable, Modal, ScrollView, Alert, useWindowDimensions } from 'react-native';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { View, Text, StyleSheet, Pressable, Modal, ScrollView, Alert, useWindowDimensions, Dimensions, Platform } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, runOnJS } from 'react-native-reanimated';
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, runOnJS, Easing } from 'react-native-reanimated';
 import * as G from '../lib/slideGame';
-import { ROUNDS } from '../lib/slideRules';
+import { ROUNDS, RANKS, isWild, meldType } from '../lib/slideRules';
 import { useTheme, alpha } from '../theme/theme';
 import { useSlideGame } from '../lib/useSlideGame';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { useHinge } from 'expo-hinge';
 import Card from './Card';
 import CardBack from './CardBack';
 import Hand from './Hand';
 import DraggableDiscard from './DraggableDiscard';
 import MenuOverlay from './MenuOverlay';
+import MenuContent from './MenuContent';
 
 // --- Top-bar tuning knobs (tweak a value + reload) ---
 const ROUND_NUDGE = -5; // vertical nudge for ROUND label, px. Negative = up.
@@ -39,6 +42,11 @@ const OF_NUDGE = 0;     // horizontal nudge for "of", px. Negative = left, posit
 const NUM_NUDGE = 0;    // vertical nudge for the round numbers row, px. Negative = up.
 const BTN_TEXT_NUDGE = -4; // optical lift for the button label — Outfit seats a touch low due to ascent headroom. Negative = up (more negative = higher in the button).
 const CARD_ASPECT = 1.4;   // card height / width (matches Card.js viewBox 240×336)
+
+// TEMP: live fold/geometry readout. Flip to false to hide it. Use it to see exactly
+// what the device reports (window vs screen size, aspect, insets) when you fold into
+// laptop posture, so we can trigger the folded layout off whatever reliably changes.
+const SHOW_FOLD_DEBUG = false;
 
 // Accent color (plain 6-digit hex) + opacity percentages used around the table.
 const ACCENT = '#b03a2e';
@@ -51,8 +59,6 @@ const DEALER_OPACITY = 40;      // border opacity, %
 
 // Precomputed so the discard-glow worklet never calls alpha() on the UI thread.
 const DISCARD_GLOW = alpha(ACCENT, 12);
-
-const SIDE_SEAT_W = 104; // width reserved for a left/right opponent seat
 
 // =====================================================================
 // LANDSCAPE TABLE LAYOUT — tuning knobs. Nudge each piece, then lock in.
@@ -84,11 +90,242 @@ const HAND_LIFT = 0;      // move YOUR hand. Negative = UP, positive = DOWN.
 const OPP_CARD_W = 94;   // width of every opponent card.
 const OPP_CARD_H = 90;   // height of every opponent card. Min safe ~86; below that the card art clips.
 
+// =====================================================================
+// LANDSCAPE PROPORTIONAL LAYOUT — every piece as a fraction {x,y,w,h} of the
+// safe-area frame (designed in the SLIDE Landscape Designer). Positions map
+// into width×height at runtime, so the board fills the Duo and adapts to any
+// screen (simulators, tent mode) without hardcoded pixels. The legacy *_LIFT /
+// SEAT_* / OPP_CARD_* knobs above are now unused and get removed in a cleanup.
+// =====================================================================
+const LS = {
+  logo:    { x: 0.035, y: 0.02,  w: 0.11, h: 0.08 },
+  wild:    { x: 0.225, y: 0.02,  w: 0.125, h: 0.075 },  // widened (was 0.09) for the Wild label + rank
+  round:   { x: 0.40,  y: 0.02,  w: 0.20,  h: 0.075 },
+  score:   { x: 0.65,  y: 0.02,  w: 0.125, h: 0.075 },  // widened + shifted left so its right edge stays put
+  menu:    { x: 0.915, y: 0.10,  w: 0.045, h: 0.062 },
+  parker:  { x: 0.385, y: 0.163, w: 0.23, h: 0.30 },
+  sawyer:  { x: 0.035, y: 0.163, w: 0.23, h: 0.30 },
+  emerson: { x: 0.735, y: 0.163, w: 0.23, h: 0.30 },
+  table:   { x: 0.35,  y: 0.493, w: 0.30, h: 0.28 },
+  message: { x: 0.03,  y: 0.568, w: 0.28, h: 0.13 },
+  action:  { x: 0.69,  y: 0.568, w: 0.28, h: 0.13 },
+  hand:    { x: 0.03,  y: 0.78,  w: 0.94, h: 0.22 },
+};
+// Temporary: outline every landscape box so we can confirm positions on-device.
+const LS_DEBUG = false;
+
+// Hamburger dock alignment — the HB is anchored into the right safe-area inset
+// band (where the clock + wifi/battery cluster sits). These two knobs walk it
+// onto the status icon: LEFT_NUDGE shifts it left toward the wifi circle (as a
+// fraction of frame width), TOP sets its vertical position (fraction of frame
+// height, larger = lower). Nudge and reload; everything else is locked.
+const LS_MENU_LEFT_NUDGE = 0.005;
+const LS_MENU_TOP = 0.0575;     // HUD band vertical CENTER (backing card y0.0135 + h0.088/2) — the
+                                // hamburger is centered on this so it sits in line with the HUD row.
+const LS_MENU_BTN_H = 36;       // menuBtn height (burger 14 + paddingV 10×2 + border) for centering
+const LS_MENU_STRIP_GAP = 10;   // vertical gap between the stacked control-strip buttons
+// Landscape menu PANEL — symmetric margins from the mockup: the panel is centered in the content
+// area (frame minus the control strip), with equal left/right and equal top/bottom gaps.
+const LS_PANEL_MH = 0.06;       // even L/R margin, fraction of content (frame) width
+const LS_PANEL_MV = 0.10;       // even T/B margin, fraction of frame height
+
+// The largest hand any round produces: the biggest deal (+1 for the drawn card
+// held before discarding). The landscape hand is sized for this worst case so the
+// cards stay ONE consistent size every round instead of shrinking as the deal grows.
+const MAX_HAND_CARDS = ROUNDS.reduce((m, r) => Math.max(m, r.deal), 0) + 1;
+
 function handCardSize(count, available, maxW = 82) {
   const cardW = Math.min(maxW, Math.max(54, available / (count * 0.62)));
   const totalFlat = cardW * count;
   const overlap = totalFlat > available ? (totalFlat - available) / (count - 1) : 18;
   return { cardW, overlap: Math.min(overlap, cardW * 0.55) };
+}
+
+const TRAY_RETURN_Y = 58;   // drag a scratch card down this far (or flick down) to send it back to your hand
+const TRAY_DISCARD_UP = 90; // drag a scratch card UP this far (or flick up) to discard it straight from the tray
+const TRAY_FLICK_V = 800;
+const TRAY_MOVE = { duration: 150 }; // a neighbour easing to its new slot on reorder
+const TRAY_DROP = { duration: 150 }; // the grabbed card settling into its slot on release
+
+// Which set-aside stack (if any) sits under window-x `x`. ranges is [{l,r,gi}];
+// returns that stack's group index, or -1 for "none — empty space / new stack".
+function groupAtX(ranges, x) {
+  'worklet';
+  if (!ranges) return -1;
+  for (let i = 0; i < ranges.length; i++) {
+    if (x >= ranges[i].l && x <= ranges[i].r) return ranges[i].gi;
+  }
+  return -1;
+}
+
+// A card inside a scratch stack — absolutely positioned, easing to its slot when the
+// stack reorders. While grabbed it follows the finger and layers by its LIVE slot (so the
+// neighbour sliding over rides on top), popping clear only when lifted up out of the row.
+function StackCard({ card, index, cardW, cardH, step, grabbedId, grabStartX, tx, ty, selected }) {
+  const posX = useSharedValue(index * step);
+  useEffect(() => { posX.value = withTiming(index * step, TRAY_MOVE); }, [index, step]);
+  // Selection "stand up" (lay-down mode): tap a tray card to pop it up, exactly like
+  // the hand, so you can lay a meld straight from the scratch tray.
+  const lift = useSharedValue(0);
+  useEffect(() => { lift.value = withTiming(selected ? -Math.round(cardW * 0.3) : 0, TRAY_MOVE); }, [selected, cardW]);
+  const aStyle = useAnimatedStyle(() => {
+    const isGrabbed = grabbedId.value === card.id;
+    const lifted = isGrabbed && ty.value < -20; // lifted up to carry → pop clearly on top
+    // Selection only lifts the card UP — it keeps its natural left-to-right layer
+    // (like the hand), so a selected card rises BEHIND its right neighbour and you can
+    // tap straight through the row instead of the raised card covering the next one.
+    return {
+      zIndex: lifted ? 999 : index * 2,
+      transform: [
+        { translateX: isGrabbed ? grabStartX.value + tx.value : posX.value },
+        { translateY: (isGrabbed ? ty.value : 0) + lift.value },
+        { scale: isGrabbed ? 1.06 : 1 },
+      ],
+    };
+  });
+  return (
+    <Animated.View style={[styles.stackCard, { width: cardW, height: cardH }, aStyle]}>
+      <Card rank={card.rank} suit={card.suit} width={cardW} />
+    </Animated.View>
+  );
+}
+
+// One scratch stack — a little hand of its own. A single pan gesture picks the card under
+// your finger and live-reorders within the stack as you drag sideways (so it feels exactly
+// like your hand); on release it moves the card onto another stack, starts a new stack in
+// empty space, or sends it back to your hand.
+function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, trayDrag, asideRanges, onReorderWithin, onTrayAction, onGroupLayout, selectable, selectedIds, onToggleSelect, canDiscard, discardGuard, onDiscard, onDiscardBlocked }) {
+  const n = cards.length;
+  const ids = cards.map((c) => c.id);
+  const selSet = {};
+  (selectedIds || []).forEach((id) => { selSet[id] = true; });
+  const cardH = Math.round(cardW * CARD_ASPECT);
+  const width = (n - 1) * step + cardW + 4; // + border
+  const grabStartIdx = useSharedValue(-1);
+  const liveIdx = useSharedValue(-1);
+
+  const pan = Gesture.Pan()
+    .activeOffsetX([-6, 6])
+    .activeOffsetY([-6, 6])
+    .onBegin((e) => {
+      let i = Math.floor(e.x / step);
+      if (i < 0) i = 0;
+      if (i > n - 1) i = n - 1;
+      grabStartIdx.value = i;
+    })
+    .onStart(() => {
+      const i = grabStartIdx.value;
+      trayDrag.id.value = ids[i];
+      trayDrag.startX.value = i * step;
+      trayDrag.tx.value = 0; trayDrag.ty.value = 0; trayDrag.ret.value = 0;
+      liveIdx.value = i;
+    })
+    .onUpdate((e) => {
+      trayDrag.tx.value = e.translationX;
+      trayDrag.ty.value = e.translationY;
+      const returning = e.translationY > TRAY_RETURN_Y;
+      trayDrag.ret.value = returning ? 1 : 0;
+      const g2 = returning ? -2 : groupAtX(asideRanges.value, e.absoluteX);
+      hoverGroup.value = g2;
+      if (g2 === gi) {
+        // Over its own stack: live-reorder as the finger crosses half-slots — the hand feel.
+        let target = grabStartIdx.value + Math.round(e.translationX / step);
+        if (target < 0) target = 0;
+        if (target > n - 1) target = n - 1;
+        if (target !== liveIdx.value) {
+          liveIdx.value = target;
+          runOnJS(onReorderWithin)(trayDrag.id.value, target);
+        }
+      } else if (g2 >= 0) {
+        // Over another stack: remember where it would insert, for the drop.
+        const ranges = asideRanges.value;
+        let rl = 0;
+        for (let i = 0; i < ranges.length; i++) { if (ranges[i].gi === g2) { rl = ranges[i].l; break; } }
+        let hi = Math.round((e.absoluteX - rl) / step);
+        hoverIndex.value = hi < 0 ? 0 : hi;
+      }
+    })
+    .onEnd((e) => {
+      const flickDown = e.velocityY > TRAY_FLICK_V && Math.abs(e.velocityY) > Math.abs(e.velocityX);
+      const up = -e.translationY;
+      const flungUp = e.velocityY < -TRAY_FLICK_V && Math.abs(e.velocityY) > Math.abs(e.velocityX) && e.translationY < 0;
+      const gid = trayDrag.id.value;
+      const g2 = groupAtX(asideRanges.value, e.absoluteX);
+      hoverGroup.value = -2;
+      if (e.translationY > TRAY_RETURN_Y || flickDown) {
+        trayDrag.id.value = ''; trayDrag.ret.value = 0;
+        runOnJS(onTrayAction)(gid, 'return', -1, 0);
+      } else if (canDiscard && (up >= TRAY_DISCARD_UP || flungUp)) {
+        // Flicked / dragged UP toward the discard — discard straight from the tray,
+        // whatever stack sits under the finger horizontally (so an edge card works too).
+        if (discardGuard) {
+          trayDrag.id.value = ''; // holding a layable meld: don't burn it; the screen asks first
+          if (onDiscardBlocked) runOnJS(onDiscardBlocked)(gid);
+        } else {
+          trayDrag.id.value = '';
+          if (onDiscard) runOnJS(onDiscard)(gid);
+        }
+      } else if (g2 >= 0 && g2 !== gi) {
+        trayDrag.id.value = '';
+        runOnJS(onTrayAction)(gid, 'move', g2, hoverIndex.value);
+      } else if (g2 < 0) {
+        trayDrag.id.value = '';
+        runOnJS(onTrayAction)(gid, 'new', -1, 0); // pulled into empty space
+      } else {
+        // Own stack (already reordered live): ease the grabbed card the last bit into its slot.
+        const slotX = liveIdx.value * step;
+        trayDrag.ty.value = withTiming(0, TRAY_DROP);
+        trayDrag.tx.value = withTiming(slotX - trayDrag.startX.value, TRAY_DROP, (fin) => {
+          if (fin) { trayDrag.id.value = ''; trayDrag.tx.value = 0; }
+        });
+      }
+      grabStartIdx.value = -1; liveIdx.value = -1;
+    });
+
+  // In lay-down mode, a tap (no drag) on a tray card toggles it for the lay-down,
+  // picking the card under the finger the same way the drag does. Raced with the pan
+  // so a tap selects and a drag still reorders/moves — exactly like the hand.
+  const tap = Gesture.Tap()
+    .maxDistance(18)
+    .onEnd((e) => {
+      let i = Math.floor(e.x / step);
+      if (i < 0) i = 0;
+      if (i > n - 1) i = n - 1;
+      runOnJS(onToggleSelect)(ids[i]);
+    });
+  const gesture = (selectable && onToggleSelect) ? Gesture.Race(tap, pan) : pan;
+
+  const hot = useAnimatedStyle(() => ({
+    borderColor: hoverGroup.value === gi ? hotColor : 'transparent',
+    // Lift the stack holding the dragged card above its neighbours, so the card stays
+    // visible as it's carried across other stacks.
+    zIndex: (trayDrag.id.value !== '' && grabStartIdx.value >= 0) ? 50 : 1,
+  }));
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; onGroupLayout(gi, x, w); }}
+        style={[styles.trayGroup, { width, height: cardH + 4 }, hot]}
+      >
+        {cards.map((c, idx) => (
+          <StackCard
+            key={c.id}
+            card={c}
+            index={idx}
+            cardW={cardW}
+            cardH={cardH}
+            step={step}
+            grabbedId={trayDrag.id}
+            grabStartX={trayDrag.startX}
+            tx={trayDrag.tx}
+            ty={trayDrag.ty}
+            selected={!!selSet[c.id]}
+          />
+        ))}
+      </Animated.View>
+    </GestureDetector>
+  );
 }
 
 function Hamburger({ color }) {
@@ -101,12 +338,31 @@ function Hamburger({ color }) {
   );
 }
 
-function WildChip({ rank, theme, onLayout, compact }) {
+// Control-strip glyphs, built from bars like the hamburger so they stay crisp and
+// match its weight. X = close/cancel; ‹ chevron = back (per Apple's Duo vertical bar).
+function CloseGlyph({ color }) {
+  return (
+    <View style={styles.glyphBox}>
+      <View style={[styles.glyphBar, { backgroundColor: color, transform: [{ rotate: '45deg' }] }]} />
+      <View style={[styles.glyphBar, { backgroundColor: color, transform: [{ rotate: '-45deg' }] }]} />
+    </View>
+  );
+}
+function BackGlyph({ color }) {
+  return (
+    <View style={styles.glyphBox}>
+      <View style={[styles.chevBar, { backgroundColor: color, top: 4, transform: [{ rotate: '-45deg' }] }]} />
+      <View style={[styles.chevBar, { backgroundColor: color, bottom: 4, transform: [{ rotate: '45deg' }] }]} />
+    </View>
+  );
+}
+
+function WildChip({ rank, theme, onLayout, compact, labelFont, rankFont, height }) {
   if (compact) {
     return (
-      <View onLayout={onLayout} style={[styles.wildChipLs, { borderColor: theme.accent }]}>
-        <Text style={[styles.wildLabelLs, { color: theme.accent }]}>Wild</Text>
-        <Text style={[styles.wildRankLs, { color: theme.accent }]}>{rank}</Text>
+      <View onLayout={onLayout} style={[styles.wildChipLs, height ? { height } : null, { borderColor: theme.accent }]}>
+        <Text style={[styles.wildLabelLs, labelFont ? { fontSize: labelFont } : null, { color: theme.accent }]}>Wild</Text>
+        <Text style={[styles.wildRankLs, rankFont ? { fontSize: rankFont } : null, { color: theme.accent }]}>{rank}</Text>
       </View>
     );
   }
@@ -118,107 +374,106 @@ function WildChip({ rank, theme, onLayout, compact }) {
   );
 }
 
-// A held-hand illusion: three card backs fanned from a low pivot, echoing the
-// app icon's three-card fan. Purely decorative — not the real card count.
-function CardFan({ width = 15 }) {
-  const fan = [
-    { a: -24, dx: -12 },
-    { a: 0, dx: 0 },
-    { a: 24, dx: 12 },
-  ];
-  return (
-    <View
-      style={{
-        width: width + 50, height: 24,
-        alignItems: 'center', justifyContent: 'flex-end',
-        transform: [{ rotate: '180deg' }],
-      }}
-    >
-      {fan.map((c, i) => (
-        <View key={i} style={{ position: 'absolute', bottom: 0, transform: [{ translateX: c.dx }] }}>
-          <View style={{ transformOrigin: 'center bottom', transform: [{ rotate: `${c.a}deg` }] }}>
-            <CardBack width={width} shadow={false} />
-          </View>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 // One AI opponent: name, fanned hand (or SLID), own discard. Dealer gets a border.
-function DealerBadge({ theme, style }) {
+// Drawn as a vector graphic (ink circle + white "D" path), not text in a circle,
+// so the mark is centered by construction and never shifts with font rendering.
+function DealerBadge({ theme, style, size }) {
+  const dim = size || 22;
   return (
-    <View style={[styles.dealerBadge, { backgroundColor: theme.ink }, style]}>
-      <Text style={[styles.dealerBadgeText, { color: '#ffffff' }]}>D</Text>
-    </View>
+    <Svg width={dim} height={dim} viewBox="0 0 100 100" style={style}>
+      <Circle cx={50} cy={50} r={50} fill={theme.ink} />
+      <Path
+        d="M28,26 H50 C64,26 72,37 72,50 C72,63 64,74 50,74 H28 Z M42,40 H48 C55,40 59,44 59,50 C59,56 55,60 48,60 H42 Z"
+        fill="#ffffff"
+        fillRule="evenodd"
+      />
+    </Svg>
   );
 }
 
-function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, isFirstSlider, compact }) {
+function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, compact, fill, cardW, nameSize, dealerSize }) {
   // Border WIDTH is constant so the panel never changes size between turns; the
   // active turn shows an accent border. The dealer is marked with the D chip.
   const borderColor = isTurn ? theme.accent : theme.line;
+  // Landscape "fill" mode: the panel fills its absolutely-sized box and every
+  // inner size (card, name, status) scales from the box, so the three seats stay
+  // identical and grow with the screen. Portrait/compact keep the fixed sizes.
+  const dCardW = fill ? cardW : (compact ? 24 : (cardW || 46));
+  const pad = fill ? Math.max(4, Math.round(nameSize * 0.45)) : 0;
+  const radius = fill ? Math.max(8, Math.round(dCardW * 0.18)) : 0;
   return (
     <View
       style={[
         styles.oppPanel,
-        compact && styles.oppPanelLs,
+        compact && !fill && styles.oppPanelLs,
+        fill && { flex: 0, width: '100%', height: '100%', paddingVertical: pad, paddingHorizontal: pad, gap: Math.round(pad * 0.6), borderRadius: radius, justifyContent: 'space-between' },
         { borderColor, backgroundColor: theme.card },
       ]}
     >
-      {isDealer ? <DealerBadge theme={theme} style={styles.dealerBadgeOpp} /> : null}
-      {player.slid && isFirstSlider ? (
-        // The FIRST player to slide gets a crimson name band so the endgame is
-        // impossible to miss. Later sliders just show the "Slid ✓" status below.
+      {isDealer ? <DealerBadge theme={theme} style={styles.dealerBadgeOpp} size={dealerSize || (fill ? Math.round(dCardW * 0.47) : undefined)} /> : null}
+      {player.slid ? (
+        // A slid player gets the solid crimson name band — the single, clear
+        // "this player went out" signal (no separate badge).
         // Negative margins pull it flush to the panel's inner edges.
-        <View style={[styles.oppNameBand, compact && styles.oppNameBandLs, { backgroundColor: theme.accent }]}>
-          <Text numberOfLines={1} style={[styles.oppName, compact && styles.oppNameLs, { color: theme.card }]}>
+        <View style={[styles.oppNameBand, (compact || fill) && styles.oppNameBandLs, fill && { marginTop: -pad, marginHorizontal: -pad, paddingVertical: Math.round(pad * 0.5) }, { backgroundColor: theme.accent }]}>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.oppName, (compact || fill || nameSize) && styles.oppNameLs, nameSize ? { fontSize: nameSize } : null, { color: theme.card }]}>
             {player.name}
           </Text>
         </View>
       ) : (
-        <Text numberOfLines={1} style={[styles.oppName, compact && styles.oppNameLs, { color: theme.ink }]}>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.oppName, (compact || fill || nameSize) && styles.oppNameLs, nameSize ? { fontSize: nameSize } : null, { color: theme.ink }]}>
           {player.name}
         </Text>
       )}
 
-      {compact ? (
-        // Fixed-height status slot — ALWAYS reserved so the panel is the same
-        // height whether or not the player has slid. This is why Sawyer/Emerson
-        // match Parker, and why a panel never grows the moment its player slides.
-        <View style={styles.oppStatusSlotLs}>
-          {player.slid ? (
-            <Text style={[styles.oppStatusLs, { color: theme.ok }]}>Slid ✓</Text>
-          ) : null}
-        </View>
-      ) : (
-        <View style={styles.oppMid}>
-          {player.slid ? (
-            <Text style={[styles.oppStatus, { color: theme.ok }]}>Slid ✓</Text>
+      {fill ? (
+        // Landscape fill: the discard card fills the panel below the name and is
+        // vertically centered so the top and bottom gaps match. A slid player's
+        // top discard is still live (pickable), so we DON'T cover it — the slid
+        // status shows as the "S" badge in the panel's top-left corner instead.
+        <View style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
+          {/* Treated exactly like the player's own discard pile: when a card is
+              present it shows the card alone (no offset outline hugging it), and when
+              empty a card-sized box with an em-dash marks the slot. */}
+          {player.discard ? (
+            <DraggableDiscard card={player.discard} width={dCardW} drawable={drawable} onDraw={onDraw} />
           ) : (
-            <CardFan width={15} />
+            <View style={{ width: dCardW, height: Math.round(dCardW * 1.4), borderWidth: 1, borderRadius: Math.round(dCardW * 0.12), borderColor: theme.line, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={[styles.oppDash, { fontSize: Math.round(dCardW * 0.5), color: theme.inkSoft }]}>—</Text>
+            </View>
           )}
         </View>
+      ) : compact ? (
+        <>
+          <View style={styles.oppStatusSlotLs}>
+            {player.slid ? (
+              <Text style={[styles.oppStatusLs, { color: theme.ok }]}>Slid ✓</Text>
+            ) : null}
+          </View>
+          <View style={[styles.oppDiscard, styles.oppDiscardLs, { borderColor: theme.line }]}>
+            {player.discard ? (
+              <DraggableDiscard card={player.discard} width={dCardW} drawable={drawable} onDraw={onDraw} />
+            ) : (
+              <Text style={[styles.oppDash, { color: theme.inkSoft }]}>—</Text>
+            )}
+          </View>
+        </>
+      ) : (
+        <>
+          {/* Matches landscape: no fan — just the discard. Card alone when present
+              (no offset outline), a card-sized box with an em-dash when empty. The
+              red name band above already signals a slid player. */}
+          <View style={{ alignItems: 'center', justifyContent: 'center', width: '100%', paddingTop: 2 }}>
+            {player.discard ? (
+              <DraggableDiscard card={player.discard} width={dCardW} drawable={drawable} onDraw={onDraw} />
+            ) : (
+              <View style={{ width: dCardW, height: Math.round(dCardW * 1.4), borderWidth: 1, borderRadius: Math.round(dCardW * 0.12), borderColor: theme.line, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={[styles.oppDash, { fontSize: Math.round(dCardW * 0.5), color: theme.inkSoft }]}>—</Text>
+              </View>
+            )}
+          </View>
+        </>
       )}
-
-      <View
-        style={[
-          styles.oppDiscard,
-          compact && styles.oppDiscardLs,
-          { borderColor: drawable && player.discard ? theme.accent : theme.line },
-        ]}
-      >
-        {player.discard ? (
-          <DraggableDiscard
-            card={player.discard}
-            width={compact ? 24 : 46}
-            drawable={drawable}
-            onDraw={onDraw}
-          />
-        ) : (
-          <Text style={[styles.oppDash, { color: theme.inkSoft }]}>—</Text>
-        )}
-      </View>
     </View>
   );
 }
@@ -228,7 +483,7 @@ function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, isFi
 // iOS Modal can leave a native layer that swallows the first touch on the view
 // underneath after it dismisses, which was killing the footer's Next Round
 // button. As a plain View it just unmounts, so the board is instantly live.
-function ResultOverlay({ state, theme, onDismiss, insets }) {
+function ResultOverlay({ state, theme, onDismiss, shift = 0, shiftY = 0 }) {
   const isOver = state.phase === 'gameOver';
   const snap = state.roundSnapshots[state.roundSnapshots.length - 1];
   const standings = G.standings(state);
@@ -247,22 +502,14 @@ function ResultOverlay({ state, theme, onDismiss, insets }) {
             .sort((a, b) => a.total - b.total) // lowest total on top — climbing the board
         : []);
 
+  // Rendered identically to the tap-SCORE modal: a native full-screen Modal that
+  // centres on the raw screen, then nudged onto the BOARD's centre by the same
+  // `shift` (lsCenterShift). This guarantees the end-of-hand popup lands in the
+  // exact same spot as the Scores modal.
   return (
-    <Pressable
-      onPress={onDismiss}
-      style={[
-        styles.overlayAbs,
-        {
-          backgroundColor: theme.overlay,
-          // Cancel the root's padding so the scrim is full-bleed.
-          top: -(insets.top + 2),
-          left: -16,
-          right: -16,
-          bottom: 0,
-        },
-      ]}
-    >
-        <View style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line }]}>
+    <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onDismiss}>
+      <Pressable style={[styles.overlay, { backgroundColor: theme.overlay }]} onPress={onDismiss}>
+        <View style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
           <Text style={[styles.resultTitle, { color: theme.ink }]}>
             {isOver ? `${standings[0].name} wins!` : `Round ${snap ? snap.round : ''} complete`}
           </Text>
@@ -300,16 +547,17 @@ function ResultOverlay({ state, theme, onDismiss, insets }) {
         <Text style={[styles.resultHint, { color: theme.inkSoft }]}>Tap anywhere to close</Text>
         </View>
       </Pressable>
+    </Modal>
   );
 }
 
 // Tap-the-SCORE standings, available any time.
-function ScoresOverlay({ state, theme, onClose, onHistory }) {
+function ScoresOverlay({ state, theme, onClose, onHistory, shift = 0, shiftY = 0 }) {
   const standings = G.standings(state);
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <Pressable style={[styles.overlay, { backgroundColor: theme.overlay }]} onPress={onClose}>
-        <Pressable style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line }]}>
+        <Pressable style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
           <Text style={[styles.resultTitle, { color: theme.ink }]}>Scores</Text>
           <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
             Through round {state.round} of 12 — low score wins
@@ -341,13 +589,13 @@ function ScoresOverlay({ state, theme, onClose, onHistory }) {
 // The full 12-round schedule of wilds, deal sizes, and multipliers. Reachable
 // any time by tapping the WILD chip. Finished rounds are dimmed; the current
 // round is highlighted.
-function RoundsOverlay({ state, theme, onClose }) {
+function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0 }) {
   const cur = state.round;
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <View style={[styles.overlay, { backgroundColor: theme.overlay }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line }]}>
+        <View style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
           <Text style={[styles.resultTitle, { color: theme.ink }]}>Rounds &amp; Wilds</Text>
           <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
             The wild rank changes every round · jokers are always wild
@@ -397,11 +645,11 @@ function RoundsOverlay({ state, theme, onClose }) {
 // slide final turn while you still hold a meld you could lay down, letting those
 // cards count against you. We snap the card back and ask. "Lay down first" is
 // the emphasized, recommended choice; "Discard anyway" honors intent.
-function ConfirmDiscardOverlay({ theme, onLayDownFirst, onDiscardAnyway }) {
+function ConfirmDiscardOverlay({ theme, onLayDownFirst, onDiscardAnyway, shift = 0, shiftY = 0 }) {
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onLayDownFirst}>
       <Pressable style={[styles.overlay, { backgroundColor: theme.overlay }]} onPress={onLayDownFirst}>
-        <Pressable style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line }]}>
+        <Pressable style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
           <Text style={[styles.resultTitle, { color: theme.ink }]}>Lay down first?</Text>
           <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
             You still hold a meld you can lay down. If you discard now, those cards count against your score this round.
@@ -421,7 +669,7 @@ function ConfirmDiscardOverlay({ theme, onLayDownFirst, onDiscardAnyway }) {
 }
 
 // Recent finished games (last 10, most recent first).
-function HistoryOverlay({ history, theme, onClose }) {
+function HistoryOverlay({ history, theme, onClose, shift = 0, shiftY = 0, folded = false, foldMaxW = 0, foldMaxH = 0 }) {
   const fmt = (ts) => {
     try {
       const d = new Date(ts);
@@ -433,7 +681,7 @@ function HistoryOverlay({ history, theme, onClose }) {
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <View style={[styles.overlay, { backgroundColor: theme.overlay }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line }]}>
+        <View style={[styles.resultCard, folded && { maxWidth: foldMaxW, maxHeight: foldMaxH }, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
           <Text style={[styles.resultTitle, { color: theme.ink }]}>Recent games</Text>
           <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
             {history.length ? `Last ${history.length} finished — low score wins` : 'Low score wins'}
@@ -443,7 +691,7 @@ function HistoryOverlay({ history, theme, onClose }) {
               No finished games yet.
             </Text>
           ) : (
-            <ScrollView style={styles.historyScroll} contentContainerStyle={{ paddingBottom: 4 }}>
+            <ScrollView style={folded ? { maxHeight: Math.max(120, foldMaxH - 170), marginTop: 4 } : styles.historyScroll} contentContainerStyle={{ paddingBottom: 4 }}>
               {history.map((g, gi) => (
                 <View key={gi} style={[styles.historyGame, { borderColor: theme.line }]}>
                   <View style={styles.historyHead}>
@@ -473,11 +721,43 @@ function HistoryOverlay({ history, theme, onClose }) {
 // Laid-down melds, drawn as small overlapped card groups. Used both in the
 // thin strip above a non-slider's hand and, larger, filling the empty hand
 // area once you've slid out.
-function MeldGroups({ melds, theme, cardW = 28, onPickUp }) {
+// Order a laid-down meld so it reads naturally: a run low→high with any wilds
+// filling the gaps (then extending the top), a set with the naturals together and
+// the wilds after. The engine accepts any order, but a mixed order looks wrong.
+function sortMeldForDisplay(meld, wildRank) {
+  if (!wildRank) return meld;
+  const naturals = meld.filter((c) => !isWild(c, wildRank));
+  const wilds = meld.filter((c) => isWild(c, wildRank));
+  if (meldType(meld, wildRank) !== 'run' || naturals.length === 0) {
+    return [...naturals, ...wilds]; // set (or all-wild): naturals together, then wilds
+  }
+  // In a run the Ace can be LOW (A-2-3) or HIGH (Q-K-A). Value it high only when the
+  // run sits at the top (has a K or Q and no 2). The Ace then leads the sequence
+  // either way: A 2 3 ascending, or A K Q reading down from a high ace.
+  const ranksIn = new Set(naturals.map((c) => c.rank));
+  const aceHigh = ranksIn.has('A') && (ranksIn.has('K') || ranksIn.has('Q')) && !ranksIn.has('2');
+  const val = (rank) => (rank === 'A' ? (aceHigh ? 14 : 1) : RANKS.indexOf(rank) + 1);
+  const sorted = [...naturals].sort((a, b) => val(a.rank) - val(b.rank));
+  const pool = [...wilds];
+  const out = [];
+  let expected = val(sorted[0].rank);
+  for (const nat of sorted) {
+    const v = val(nat.rank);
+    while (expected < v && pool.length) { out.push(pool.shift()); expected++; } // wild fills a gap
+    out.push(nat);
+    expected = v + 1;
+  }
+  while (pool.length) out.push(pool.shift()); // any extra wilds extend the run
+  if (aceHigh) out.reverse(); // high ace leads, reading down (A K Q …)
+  return out;
+}
+
+function MeldGroups({ melds, theme, cardW = 28, onPickUp, wildRank }) {
   return melds.map((meld, gi) => {
+    const shown = sortMeldForDisplay(meld, wildRank);
     const inner = (
       <View style={[styles.meldGroup, { borderColor: theme.line, backgroundColor: theme.card }]}>
-        {meld.map((c, ci) => (
+        {shown.map((c, ci) => (
           <View key={c.id} style={{ marginLeft: ci === 0 ? 0 : -Math.round(cardW / 2) }}>
             <Card rank={c.rank} suit={c.suit} width={cardW} />
           </View>
@@ -497,31 +777,143 @@ function MeldGroups({ melds, theme, cardW = 28, onPickUp }) {
 // older id than the file I sent, the new file didn't get applied.
 const TABLE_BUILD = 'slide-2026-06-22h';
 
-// Space between the footer button and the bottom safe-area edge. Lower = button
-// sits closer to the bottom (and opens the gap above it, below your hand);
-// raise it to lift the button. Was 12.
+// Extra space below the hand and the bottom safe-area edge (portrait). Lower =
+// hand sits closer to the bottom edge; raise it to lift the whole stack.
 const FOOTER_BOTTOM_PAD = 0;
-// Spacer flex ratio above:below the hand. Higher = hand sits LOWER (closer to
-// the button); lower = hand floats higher. 1 = dead-center in the free space.
-const HAND_DROP = 0.4;
+// Portrait vertical rhythm: the gap UNDER the opponents is weight 1, the gap
+// BELOW the center cluster (above the hand) is weight PT_DROP. Higher = the
+// cluster sits higher and the hand drops further toward the bottom.
+const PT_DROP = 1.1;
+// Gap between the stacked center elements (message box · stock/discard · action).
+// Larger = message floats up toward the opponents and the action button drops
+// down toward your hand (both move outward from the stock/discard together).
+const PT_GAP = 22;
+// Height of the message box so it matches the action button (like landscape).
+// Mirror of the Slide button: slideBtn paddingVertical 14 * 2 + btnText lineHeight 26.
+const PT_CTRL_H = 46;
+// Width of the centered message box + action button, as a fraction of usable
+// width. ~0.5 = half-again wider than the old flank columns, still not full-width.
+const PT_CTRL_FRAC = 0.5;
+// Portrait nudges (px): push the opponents down, lift the hand up. Kept small so the
+// set-aside tray + hand both fit on screen in the high-deal late rounds.
+const PT_OPP_DOWN = 6;
+const PT_HAND_UP = 6;
+// Portrait horizontal shift (px) applied to the HUD, opponents and center cluster
+// (NOT the SLIDE logo, the hamburger dock, or the hand — the hand spans the full
+// width and centers on its own), to re-center the play area against the reserved
+// dock space on the right. Negative = left.
+const PT_SHIFT_X = -10;
 
 export default function TableScreen({ onReplayIntro }) {
-  const { theme } = useTheme();
+  const { theme, mode, setMode, cardBack, setCardBack } = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height: winH } = useWindowDimensions();
   const isLandscape = width > winH;
+
+  // Live hinge posture from expo-hinge (re-renders on change, so layout can switch on it).
+  const hinge = useHinge();
+  const hingeStr = hinge == null ? 'null' : (typeof hinge === 'object' ? JSON.stringify(hinge) : String(hinge));
+  // Laptop/"folded" posture: the device is half-opened (top half standing as a display,
+  // bottom half flat on the desk). The window geometry does NOT change when folded, so
+  // we rely on the hinge status. Only meaningful in the upright (portrait) hold.
+  // Hinge-TRACKED fold: the elements follow the live hinge angle, so moving the screen IS
+  // the animation — they move as you fold, stop when you stop, reverse when you reverse.
+  // foldAnim maps the angle: 0 at FOLD_OPEN_ANGLE (open), 1 at FOLD_CLOSED_ANGLE (folded).
+  const FOLD_OPEN_ANGLE = 170;    // at/above this the board is open (portrait)
+  const FOLD_CLOSED_ANGLE = 130;  // at/below this the fold is complete
+  const hingeAngle = (hinge && typeof hinge.angle === 'number') ? hinge.angle
+    : (hinge && hinge.status === 'partiallyOpen') ? 110
+    : 180;
+  const folded = !isLandscape && hingeAngle > 20 && hingeAngle < FOLD_OPEN_ANGLE;
+  const foldTarget = Math.max(0, Math.min(1, (FOLD_OPEN_ANGLE - hingeAngle) / (FOLD_OPEN_ANGLE - FOLD_CLOSED_ANGLE)));
+  // This device's hinge sensor is effectively binary: it reports ~180° (open) or ~104°
+  // (partially folded) with nothing in between, so there's no continuous angle to ride — the
+  // instant you start folding, foldTarget snaps to 1. Rather than pop, we GLIDE foldAnim along
+  // the measured straight line (open ↔ folded resting spots) over a comfortable eased duration,
+  // so the piles/message/action visibly travel the path instead of jumping to the end.
+  const FOLD_GLIDE_MS = 450;
+  // Ease-OUT (not in-out): the sensor only trips once you're already partly folded, so the glide
+  // must LEAVE the open start spot immediately and decelerate into the folded rest — an ease-in
+  // would make the piles dwell at the (already out-of-sync) open spot before moving, which reads
+  // as a wrong starting spot.
+  const foldAnim = useSharedValue(0);
+  useEffect(() => {
+    foldAnim.value = withTiming(folded ? foldTarget : 0, { duration: FOLD_GLIDE_MS, easing: Easing.out(Easing.cubic) });
+  }, [foldTarget, folded]);
+  // Two-half split geometry + how far each mover travels between open and folded. Tunable.
+  const FOLD_HINGE_FRAC = 0.5;
+  const FOLD_HINGE_GAP = 20;
+  const FOLD_OPP_DOWN = 50;  // push the opponent cards down into the roomier top half
+  const FOLD_MSG_UP = 70;    // lift the status/message box up off the crease
+  const foldTopRegionH = Math.round(winH * FOLD_HINGE_FRAC) - (insets.top + 2) - Math.round(FOLD_HINGE_GAP / 2);
+  // Morph travel: folded elements rest at foldAnim=1; at foldAnim=0 they're pulled back to
+  // their OPEN (portrait) spots, so they travel the full distance. Tune these so the open
+  // end lands where portrait has them (then there's no pop where the layout switches).
+  // PER-ELEMENT travel path. Each pair below is where that element sits when OPEN, given
+  // as an (x,y) offset from its FOLDED resting spot. At foldAnim=1 the element is at its
+  // folded spot (offset 0); at foldAnim=0 it's pulled by the offset to its portrait spot.
+  // Dial each pair so the OPEN end lands exactly where portrait has it — then no pop.
+  const FOLD_OPP_OX = 0,     FOLD_OPP_OY = -50;    // opponents: up a touch when open
+  const FOLD_MSG_OX = 0,     FOLD_MSG_OY = -40;    // message: open end sits a touch ABOVE folded
+  const FOLD_STOCK_OX = 124,  FOLD_STOCK_OY = -105; // stock: measured from screenshots @3x (portrait 802,1350px → folded 431,1666px) = (124,-105) — down-and-LEFT
+  const FOLD_DISCARD_OX = -124, FOLD_DISCARD_OY = -105; // discard: mirror — down-and-RIGHT
+  const FOLD_ACT_OX = 0,     FOLD_ACT_OY = 12;     // action: barely moves (it morphs shape, see below)
+  const foldOppStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - foldAnim.value) * FOLD_OPP_OX }, { translateY: (1 - foldAnim.value) * FOLD_OPP_OY }] }));
+  const foldMsgStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - foldAnim.value) * FOLD_MSG_OX }, { translateY: (1 - foldAnim.value) * FOLD_MSG_OY }] }));
+  // Stock/discard travel: a STRAIGHT line between the measured portrait and folded resting spots
+  // (one foldAnim drives X and Y together). With the offsets correct, foldAnim=0 sits exactly on
+  // the portrait spot — no pop — and it glides straight to the folded spread.
+  const foldStockStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - foldAnim.value) * FOLD_STOCK_OX }, { translateY: (1 - foldAnim.value) * FOLD_STOCK_OY }] }));
+  const foldDiscardStyle = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - foldAnim.value) * FOLD_DISCARD_OX }, { translateY: (1 - foldAnim.value) * FOLD_DISCARD_OY }] }));
+  // Action-button shape MORPH. This hook (and the scalars it reads) MUST live above the
+  // loading early-return below — a hook called after a conditional return changes the hook
+  // count between renders and crashes React ("Rendered more hooks than during the previous
+  // render"). Folded is always portrait, so the folded button size is based on the portrait
+  // card cap (identical to the portrait slot size slotCardW uses below).
+  const PT_CARD_CAP = 74;                                  // portrait card-width cap (matches handCardSize maxW)
+  const ptCtrlW = Math.round((width - 32) * PT_CTRL_FRAC); // portrait control / message width
+  const FOLD_ACTION_W = Math.round(PT_CARD_CAP * 2.5);     // folded button WIDTH (wider than a pile)
+  const FOLD_ACTION_H = Math.round(PT_CARD_CAP * 0.95);    // folded button HEIGHT (shorter — near square)
+  const ACT_OPEN_H = 54;                                   // portrait pill height (slideBtn paddingVertical 14 + text)
+  // Morph the size from the portrait pill (ptCtrlW × ACT_OPEN_H) to the folded button
+  // (FOLD_ACTION_W × FOLD_ACTION_H) so it reshapes in place instead of popping or fading.
+  const foldActStyle = useAnimatedStyle(() => ({
+    width: ptCtrlW + (FOLD_ACTION_W - ptCtrlW) * foldAnim.value,
+    height: ACT_OPEN_H + (FOLD_ACTION_H - ACT_OPEN_H) * foldAnim.value,
+    transform: [{ translateX: (1 - foldAnim.value) * FOLD_ACT_OX }, { translateY: (1 - foldAnim.value) * FOLD_ACT_OY }],
+  }));
+
+  // TEMP fold debug: a heartbeat (proves the readout is re-rendering live) and a counter
+  // of how many Dimensions "change" events fire. Fold the device and watch 'chg' — if it
+  // ticks up, the app DOES see the fold (geometry trigger possible); if it stays 0 while
+  // 'beat' keeps counting, the app sees nothing on fold and we need the native hinge API.
+  const [foldBeat, setFoldBeat] = useState(0);
+  const [foldChg, setFoldChg] = useState(0);
+  const [foldLast, setFoldLast] = useState('—');
+  useEffect(() => {
+    if (!SHOW_FOLD_DEBUG) return;
+    const iv = setInterval(() => setFoldBeat((b) => (b + 1) % 1000), 1000);
+    const sub = Dimensions.addEventListener('change', ({ window, screen }) => {
+      setFoldChg((c) => c + 1);
+      setFoldLast(`w ${Math.round(window.width)}×${Math.round(window.height)} s ${Math.round(screen.width)}×${Math.round(screen.height)}`);
+    });
+    return () => { clearInterval(iv); if (sub && sub.remove) sub.remove(); };
+  }, []);
 
   const game = useSlideGame(0);
   const { state } = game;
 
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuView, setMenuView] = useState('menu'); // landscape panel sub-view: 'menu' | 'settings'
+  useEffect(() => { if (menuOpen) setMenuView('menu'); }, [menuOpen]);
   const [showScores, setShowScores] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showRounds, setShowRounds] = useState(false);
   const [chipSize, setChipSize] = useState(null); // measured WILD box, copied to SCORE
   const [selected, setSelected] = useState([]);   // card ids selected for laying down
   const [pendingDiscard, setPendingDiscard] = useState(null); // card id awaiting a "discard anyway?" confirm
+  const [asideGroups, setAsideGroups] = useState([]); // tray stacks: array of groups, each an array of card ids (still your hand)
 
   const toggleSelect = (id) =>
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -539,8 +931,24 @@ export default function TableScreen({ onReplayIntro }) {
   const [resultOpen, setResultOpen] = useState(false);
   const phase = state ? state.phase : null;
   const roundNo = state ? state.round : null;
+  // Auto-open the end-of-hand popup ONLY when the game TRANSITIONS into a completed
+  // phase — not on every mount. On a JS reload the component remounts with the game
+  // state restored from storage (often already in 'scoring'), and the old code
+  // re-opened the popup every time because it just checked "is the phase complete?".
+  // Tracking the previous phase/round in a ref — seeded on the first run so a reload
+  // counts as "already seen" — means a reload leaves the screen as-is.
+  const prevPhaseKey = useRef(null);
   useEffect(() => {
-    setResultOpen(phase === 'scoring' || phase === 'gameOver');
+    const key = `${phase}:${roundNo}`;
+    const isComplete = phase === 'scoring' || phase === 'gameOver';
+    if (isComplete) {
+      // Open only on a real transition (prev key existed and differs), so the first
+      // run after a mount/reload never reopens a popup the player already dismissed.
+      if (prevPhaseKey.current !== null && prevPhaseKey.current !== key) setResultOpen(true);
+    } else {
+      setResultOpen(false);
+    }
+    prevPhaseKey.current = key;
   }, [phase, roundNo]);
 
   const onWildLayout = (e) => {
@@ -549,6 +957,18 @@ export default function TableScreen({ onReplayIntro }) {
   };
 
   const dropActive = useSharedValue(0);
+  // Window rect of the discard pile, so the hand can light up / discard based on where the
+  // dragged CARD is (its top edge reaches the pile) rather than how far the finger has lifted —
+  // the card is held below the finger, so it touches the pile well before the finger gets there.
+  const discardRect = useSharedValue(null);
+  const discardMeasureRef = useRef(null);
+  const measureDiscard = () => {
+    if (discardMeasureRef.current && discardMeasureRef.current.measureInWindow) {
+      discardMeasureRef.current.measureInWindow((x, y, w, h) => {
+        if (w > 0 && h > 0) discardRect.value = { x, y, w, h };
+      });
+    }
+  };
   const discardSlotStyle = useAnimatedStyle(() => ({
     borderColor: dropActive.value ? theme.accent : theme.line,
     transform: [{ scale: withTiming(dropActive.value ? 1.05 : 1, { duration: 120 }) }],
@@ -562,6 +982,66 @@ export default function TableScreen({ onReplayIntro }) {
   // "stand up" when selected for a lay-down also render in front of the message.
   const dragActive = useSharedValue(0);
   const handZStyle = useAnimatedStyle(() => ({ zIndex: dragActive.value ? 30 : 3 }));
+
+  // Set-aside tray highlight (portrait): lights up while a card is lifted into its
+  // band so you can see it'll be set aside, not discarded.
+  const trayActive = useSharedValue(0);
+  // Window-x ranges of each tray stack, so the hand gesture can tell which stack a
+  // lifted card is over. hoverGroup is that stack's index while hovering (-1 = empty
+  // space → new stack, -2 = not over the tray at all).
+  const asideRanges = useSharedValue([]);
+  const hoverGroup = useSharedValue(-2);
+  const hoverIndex = useSharedValue(0); // insertion slot within the hovered stack, for the live gap
+  // A scratch card being dragged inside the tray (so it feels like the hand): id of
+  // the card, its live offset, and whether it's down in the "return to hand" zone.
+  const trayDrag = { id: useSharedValue(''), startX: useSharedValue(0), tx: useSharedValue(0), ty: useSharedValue(0), ret: useSharedValue(0) };
+  const groupLayouts = useRef([]);   // per-stack {x,w} relative to the tray row
+  const trayRowRef = useRef(null);
+  const trayWinLeft = useRef(0);
+  const recomputeRanges = () => {
+    const ranges = [];
+    groupLayouts.current.forEach((L, gi) => {
+      if (L && gi < asideGroups.length) ranges.push({ l: trayWinLeft.current + L.x, r: trayWinLeft.current + L.x + L.w, gi });
+    });
+    asideRanges.value = ranges;
+  };
+  const onGroupLayout = (gi, x, w) => { groupLayouts.current[gi] = { x, w }; recomputeRanges(); };
+  const measureTrayRow = () => {
+    if (trayRowRef.current && trayRowRef.current.measureInWindow) {
+      trayRowRef.current.measureInWindow((x) => { trayWinLeft.current = x; recomputeRanges(); });
+    }
+  };
+  const TRAY_LINE = theme.line;
+  const TRAY_HOT_LINE = theme.ok || theme.accent;
+  const TRAY_HOT_BG = alpha(theme.ok || theme.accent, 10);
+  const trayStyle = useAnimatedStyle(() => ({
+    borderColor: trayActive.value ? TRAY_HOT_LINE : TRAY_LINE,
+    backgroundColor: trayActive.value ? TRAY_HOT_BG : 'transparent',
+    // Lift the whole tray above the hand while a scratch card is being dragged, so a
+    // card dragged down toward the hand rides over it instead of under it.
+    zIndex: trayDrag.id.value !== '' ? 40 : 2,
+  }));
+
+  // Prune set-aside ids that have left the hand (discarded, laid down, new round),
+  // dropping any stack that empties out.
+  useEffect(() => {
+    const ids = (state && state.players && state.players[0] && state.players[0].hand)
+      ? state.players[0].hand.map((c) => c.id) : [];
+    setAsideGroups((prev) => {
+      let changed = false;
+      const next = prev
+        .map((g) => { const ng = g.filter((id) => ids.indexOf(id) >= 0); if (ng.length !== g.length) changed = true; return ng; })
+        .filter((g) => g.length > 0);
+      if (next.length !== prev.length) changed = true;
+      return changed ? next : prev;
+    });
+  }, [state]);
+
+  // A fresh deal gets a clean tray. Card ids are stable across the whole deck, so a card
+  // you set aside last round can be dealt back to you this round — and the prune above
+  // would KEEP it (it's in your hand), leaving a lone card sitting in the tray you never
+  // placed. Clearing on the round change starts every round with an empty scratch area.
+  useEffect(() => { setAsideGroups([]); }, [roundNo]);
 
   // Loading / not-ready: simple branded splash.
   if (game.loading || !state) {
@@ -580,6 +1060,74 @@ export default function TableScreen({ onReplayIntro }) {
   const hand = me.hand;
   const myDiscardTop = me.discardPile.length ? me.discardPile[me.discardPile.length - 1] : null;
 
+  // Set-aside tray (portrait, normal play only — not while laying down post-slide).
+  // Cards you set aside stay part of your hand for the engine; this only splits them
+  // out of the draggable strip into a tray above it, so your working hand is cleaner.
+  const useAside = !isLandscape && (!me.meldsLaidDown || me.meldsLaidDown.length === 0);
+  const cardById = {};
+  hand.forEach((c) => { cardById[c.id] = c; });
+  const asideSet = {};
+  if (useAside) asideGroups.forEach((g) => g.forEach((id) => { asideSet[id] = true; }));
+  const handAside = useAside ? hand.filter((c) => asideSet[c.id]) : [];
+  const handMain = useAside ? hand.filter((c) => !asideSet[c.id]) : hand;
+  // Where in stack `gi` a card dropped at window-x `dropX` should land, so cards can
+  // be ordered within a stack (overlapped by trayStep, left edge from its layout).
+  const insertIndexForGroup = (gi, dropX, groupLen) => {
+    const L = groupLayouts.current[gi];
+    if (!L || dropX == null) return groupLen;
+    let idx = Math.round((dropX - (trayWinLeft.current + L.x)) / trayStep);
+    if (idx < 0) idx = 0;
+    if (idx > groupLen) idx = groupLen;
+    return idx;
+  };
+  // Drop a lifted card onto stack `gi` at the drop position (join / order within it),
+  // or into empty space (gi < 0 → new stack).
+  const setAsideOne = (id, gi, dropX) => setAsideGroups((prev) => {
+    const cleaned = prev.map((g) => g.filter((x) => x !== id)); // id shouldn't be here, but stay safe
+    if (gi != null && gi >= 0 && gi < cleaned.length) {
+      const idx = insertIndexForGroup(gi, dropX, cleaned[gi].length);
+      return cleaned.map((g, i) => { if (i !== gi) return g; const c = g.slice(); c.splice(idx, 0, id); return c; }).filter((g) => g.length > 0);
+    }
+    return cleaned.filter((g) => g.length > 0).concat([[id]]);
+  });
+  const returnOne = (id) => setAsideGroups((prev) => prev.map((g) => g.filter((x) => x !== id)).filter((g) => g.length > 0));
+  // Live reorder of a card within its own stack (called repeatedly as you drag sideways).
+  const onReorderWithin = (id, toIdx) => setAsideGroups((prev) => {
+    const groups = prev.map((g) => g.slice());
+    const gi = groups.findIndex((g) => g.indexOf(id) >= 0);
+    if (gi < 0) return prev;
+    const g = groups[gi];
+    const from = g.indexOf(id);
+    let to = toIdx;
+    if (to < 0) to = 0;
+    if (to > g.length - 1) to = g.length - 1;
+    if (from === to) return prev;
+    g.splice(from, 1);
+    g.splice(to, 0, id);
+    return groups;
+  });
+  // A scratch card was dragged: 'return' to hand, 'move' onto stack `target` at slot
+  // `insertAt` (the slot the live gap previewed — join another stack, or reorder within
+  // its own), or 'new' stack.
+  const onTrayAction = (id, action, target, insertAt) => {
+    if (action === 'return') { returnOne(id); return; }
+    setAsideGroups((prev) => {
+      const groups = prev.map((g) => g.slice());
+      const fromGi = groups.findIndex((g) => g.indexOf(id) >= 0);
+      if (fromGi < 0) return prev;
+      groups[fromGi] = groups[fromGi].filter((x) => x !== id);
+      if (action === 'move' && target >= 0 && target < groups.length) {
+        let idx = insertAt == null ? groups[target].length : insertAt;
+        if (idx < 0) idx = 0;
+        if (idx > groups[target].length) idx = groups[target].length;
+        groups[target].splice(idx, 0, id);
+      } else {
+        groups.push([id]); // 'new'
+      }
+      return groups.filter((g) => g.length > 0);
+    });
+  };
+
   const opponents = state.players.slice(1).map((p, k) => ({
     id: 'p' + (k + 1),
     seat: k + 1, // engine player index
@@ -590,69 +1138,74 @@ export default function TableScreen({ onReplayIntro }) {
   }));
 
   const topOpps = opponents.slice(0, 3);
-  const leftOpp = opponents[3] || null;
-  const rightOpp = opponents[4] || null;
   const [oppLeft, oppMid, oppRight] = topOpps; // table seats: left, far (center), right
 
   const myTurn = game.isMyTurn;
   const awaitingDraw = myTurn && state.turnPhase === 'awaitingDraw';
   const awaitingDiscard = myTurn && state.turnPhase === 'awaitingDiscard';
   const iAmDealer = state.dealerIndex === 0;
+  // Stock can run dry during the post-slide final turns; players then draw from a
+  // discard pile instead, so the stock pile is disabled and the prompt changes.
+  const stockEmpty = state.stock.length === 0;
 
   const available = width - 32;
   // Size the hand for the round's full draw (deal + 1) and hold that size all
   // round, so cards never resize as you discard or lay down. HAND_RESERVE fixes
   // the hand area's height, so it stays put when the hand empties on a slide.
-  const sz = handCardSize(Math.max(round.deal + 1, hand.length), available, isLandscape ? 52 : 82);
-  const HAND_RESERVE = Math.round(sz.cardW * CARD_ASPECT);
-
-  // Status message
-  let message;
-  if (state.phase === 'scoring') {
-    message = `Round ${round.round} complete`;
-  } else if (state.phase === 'gameOver') {
-    message = 'Game over';
-  } else if (!myTurn) {
-    const cur = state.players[state.currentPlayer];
-    message = game.aiThinking.active ? `${cur.name} is thinking…` : `${cur.name}'s turn`;
-  } else if (awaitingDraw) {
-    message = "Your turn — tap the stock, or drag a card off an opponent's discard, to draw.";
-  } else {
-    if (game.canSlide) {
-      message = 'Drag a card up to discard — or tap Slide to go out.';
-    } else if (game.canLayDown && game.hasLayableMeld) {
-      message = 'Someone slid! Lay down a meld (3+) if you want, then drag a card up to discard.';
-    } else if (game.canLayDown) {
-      message = 'Someone slid — your final turn. No melds to lay down, so drag a card up to discard.';
-    } else {
-      message = 'Drag a card up to discard.';
+  const sz = handCardSize(Math.max(round.deal + 1, hand.length), available, isLandscape ? 52 : 74);
+  // Reserves are based on the card-size CAP, not this round's actual card size, so the
+  // opponent row, scratch shelf and hand area keep a constant height every round. The
+  // deal grows each round (smaller cards), but these heights no longer change — so the
+  // center cluster (message / stock+discard / action) never shifts between rounds.
+  // PT_CARD_CAP is hoisted above the loading early-return (see the morph hook).
+  const HAND_RESERVE = Math.round((isLandscape ? 52 : PT_CARD_CAP) * CARD_ASPECT);
+  // +25 reserves room for the laid-meld backdrop (meldGroup paddingV+border, ~10px) on
+  // top of the shelf's own padding/border, so laying down a meld FILLS the shelf's
+  // existing height instead of growing it — otherwise the shelf expands on lay-down and
+  // snaps back on the next round, shifting the whole board.
+  const TRAY_RESERVE = Math.round(Math.round(PT_CARD_CAP * 0.92) * CARD_ASPECT) + 25;
+  const OPP_ROW_RESERVE = Math.round(28 + PT_CARD_CAP * 0.26 * 1.3 + PT_CARD_CAP * CARD_ASPECT) + 6;
+  // Scratch-tray card size + overlap step (one place, shared by layout, hit-testing
+  // and the live-gap math).
+  // Scratch tray sizing: the tray can never grow past the board width — instead the
+  // cards scale DOWN as you set more aside, so a wide tray still fits and nothing gets
+  // pushed off either edge. Start from the normal size and shrink only if needed.
+  const baseTrayW = Math.round(sz.cardW * 0.92);
+  let trayCardW = baseTrayW;
+  if (useAside && asideGroups.length) {
+    const groupLens = asideGroups.map((g) => g.filter((id) => cardById[id]).length).filter((n) => n > 0);
+    const G = groupLens.length;
+    const totalSlots = groupLens.reduce((s, n) => s + 1 + (n - 1) * 0.52, 0); // half-overlap slots
+    if (G > 0 && totalSlots > 0) {
+      const trayAvail = available - 32;               // tray margins (6) + padding (8) each side + safety
+      const fixed = G * 4 + Math.max(0, G - 1) * 14;   // per-group border + inter-group gap
+      const fitW = Math.floor((trayAvail - fixed) / totalSlots);
+      trayCardW = Math.max(26, Math.min(baseTrayW, fitW));
     }
   }
+  const trayStep = Math.max(12, Math.round(trayCardW * 0.52));
 
-  // Concise status for the narrow landscape bubble (verbose `message` is too tall).
+  // ptCtrlW (portrait centered message/action width) is hoisted above the early-return.
+
+  // Status message — one concise line, shared by both orientations (both show it
+  // in a narrow box beside the stock/discard, so the verbose variant is gone).
   let shortMessage;
   if (state.phase === 'scoring') shortMessage = `Round ${round.round} complete`;
   else if (state.phase === 'gameOver') shortMessage = 'Game over';
   else if (!myTurn) {
     const cur = state.players[state.currentPlayer];
     shortMessage = game.aiThinking.active ? `${cur.name} is thinking…` : `${cur.name}'s turn`;
-  } else if (awaitingDraw) shortMessage = 'Your turn — draw a card.';
+  } else if (awaitingDraw) shortMessage = stockEmpty ? 'Stock empty — draw from a discard.' : 'Your turn — draw a card.';
   else if (game.canSlide) shortMessage = 'Discard, or Slide to go out.';
   else if (game.canLayDown && game.hasLayableMeld) shortMessage = 'Lay down a meld, then discard.';
   else if (game.canLayDown) shortMessage = 'Final turn — discard.';
   else shortMessage = 'Drag a card up to discard.';
 
-  // Short label for the disabled fallback button — the footer always shows a
-  // button; when there's no action to take it greys out with a status hint.
-  let idleLabel;
-  if (!myTurn) {
-    const cur = state.players[state.currentPlayer];
-    idleLabel = game.aiThinking.active ? `${cur.name} is thinking…` : `${cur.name}'s turn`;
-  } else if (awaitingDraw) {
-    idleLabel = 'Tap the stock to draw';
-  } else {
-    idleLabel = 'Drag a card up to discard';
-  }
+  // The action button is the player's "go out" control. It always reads
+  // "Slide — Go Out!", greyed and disabled until you can actually slide, and
+  // swaps to Next Round at round end. The contextual prompts (draw / discard /
+  // whose turn) live in the message bubble, so the button no longer echoes them.
+  const idleLabel = 'Slide';
 
   // A valid lay-down: 3+ selected cards forming a meld, leaving a card to discard.
   const layValid =
@@ -663,100 +1216,558 @@ export default function TableScreen({ onReplayIntro }) {
 
   const isOpponentTurn = (seat) => state.phase === 'playing' && state.currentPlayer === seat;
 
+  // ---- Landscape proportional frame: the designed % layout (LS) maps into the
+  //      safe-area content box, and every piece sizes off its own box so the
+  //      board fills the screen and adapts to any device (Duo, simulators, tent). ----
+  const lsPadL = Math.max(16, insets.left);
+  const lsPadR = Math.max(16, insets.right);
+  const frameW = Math.max(1, width - lsPadL - lsPadR);
+  // The content frame sits in the SAFE area (between the insets), which the island
+  // pushes left of the raw screen centre — that's where the board visually belongs.
+  // The score/history/etc. overlays are native modals that centre on the raw screen,
+  // so we translate their cards by this to land them on the BOARD's centre instead.
+  const lsCenterShift = isLandscape ? (lsPadL - lsPadR) / 2 : 0;
+  // Folded: the score/result/etc. overlays are full-screen Modals that center on the raw
+  // screen — which lands them on the crease. Shift them up so they center in the TOP half
+  // (FOLD_OVERLAY_FRAC of window height). Tunable; 0.25 = middle of the top half.
+  const FOLD_OVERLAY_FRAC = 0.25;
+  const foldOverlayShiftY = folded ? Math.round((FOLD_OVERLAY_FRAC - 0.5) * winH) : 0;
+  // Folded: the long History list must fit the top half — fill its width and cap its
+  // height so it stays on-screen (the list scrolls inside).
+  const foldOverlayMaxW = folded ? Math.round(width - 40) : 0;
+  const foldOverlayMaxH = folded ? Math.round(winH * FOLD_HINGE_FRAC) - 44 : 0;
+  const frameH = Math.max(1, winH - (insets.top + 2) - (isLandscape ? insets.bottom : 0));
+  const lsBox = (k) => {
+    const f = LS[k];
+    return { position: 'absolute', left: frameW * f.x, top: frameH * f.y, width: frameW * f.w, height: frameH * f.h, ...(LS_DEBUG ? { borderWidth: 1, borderColor: 'rgba(0,120,255,0.45)' } : null) };
+  };
+  // ---- One shared card size for the whole landscape board ----
+  // The hand sizes its cards for the biggest hand any round can produce
+  // (MAX_HAND_CARDS) in the full widened hand box, and holds that size all round.
+  // Every other card on the board — the opponents' discards and the stock/discard
+  // slots — now uses this SAME size (lsCardW), so the screen reads as one
+  // consistent set. The seat boxes (LS map) grow vertically to hold the full card.
+  const lsAvail = frameW * LS.hand.w * 0.98;
+  const lsFixedCardW = handCardSize(MAX_HAND_CARDS, lsAvail, (frameH * LS.hand.h) / CARD_ASPECT).cardW;
+  const lsCardW = lsFixedCardW;                 // unified board card width
+  const lsCount = Math.max(1, hand.length);
+  const lsFlat = lsFixedCardW * lsCount;
+  // Cards always FAN at a constant overlap (LS_FAN), so a hand looks the same whether you hold 9 or
+  // 10. Only when the hand is so large it won't fit even fanned do we tuck tighter to make it fit.
+  // The old code keyed off the FLAT (edge-to-edge) width: a hand that didn't fit flat but DID fit
+  // fanned got spread to "just barely overlapping" instead of fanned — that's why 10 cards went
+  // side-by-side while 9 stayed fanned. Keying off the fanned width keeps the fan consistent.
+  const LS_FAN = 18;
+  const lsRowFanned = lsFlat - (lsCount - 1) * LS_FAN;
+  const lsOverlap = lsRowFanned > lsAvail
+    ? Math.min(lsFixedCardW * 0.55, (lsFlat - lsAvail) / Math.max(1, lsCount - 1))
+    : LS_FAN;
+  const szLs = { cardW: lsFixedCardW, overlap: lsOverlap };
+  // Opponent name tied to the card; the seat boxes hold the full-size card + name.
+  const lsOppNameSize = Math.max(11, Math.round(lsCardW * 0.26));
+  // Dealer "D" badge size — a fixed fraction of the frame (NOT the card size), so
+  // it stays constant regardless of card-size changes. Shared by the human's badge
+  // on the table and the opponents' badges in their panels.
+  const lsDealerSize = Math.round(frameH * 0.0487);
+  // STOCK and DISCARD render at ONE fixed size that fits the LONGER word (DISCARD), so they
+  // match exactly — no adjustsFontSizeToFit shrinking one of them out of line. The size is
+  // capped to the slot's inner width so DISCARD (7 uppercase chars) fits on one line even on
+  // the small cover screen (where the old 11px floor overflowed).
+  const lsSlotPadX = Math.round(lsCardW * 0.14);
+  const lsLabelAvail = (lsCardW + 24) - 2 * lsSlotPadX;   // slot inner width
+  // DISCARD width ≈ 7 chars × ~0.64em + 6 × 0.5px tracking; invert to the largest fitting size.
+  const lsSlotFit = Math.floor((lsLabelAvail - 3) / 4.5);
+  const lsSlotLabel = Math.max(8, Math.min(Math.round(lsCardW * 0.14), lsSlotFit));
+  const lsSlotLabelStyle = { fontSize: lsSlotLabel, lineHeight: Math.round(lsSlotLabel * 1.2), letterSpacing: 0.5, textAlign: 'center' };
+  // Header + control fonts, each from its own box height.
+  const lsLogoFont = Math.round(frameH * LS.logo.h * 0.9);
+  const lsRoundFont = Math.round(frameH * LS.round.h * 0.5);
+  const lsScoreFont = Math.round(frameH * LS.score.h * 0.3);
+  const lsWildRankFont = Math.round(frameH * LS.wild.h * 0.40);
+  const lsWildLabelFont = Math.max(8, Math.round(frameH * LS.wild.h * 0.15));
+  const lsMsgFont = Math.max(12, Math.round(frameH * LS.message.h * 0.2));
+  const lsActionFont = Math.max(13, Math.round(frameH * LS.action.h * 0.3));
+  // Portrait HUD sizing — match landscape exactly. Landscape sizes its HUD from the
+  // landscape frame height, which is the device's short side (= this portrait window
+  // WIDTH) minus the landscape safe-area. Deriving it here renders the portrait Wild,
+  // Score and backdrop at the same pixel sizes as landscape; only the bar width differs.
+  const ptHudFrameH = width - 23;
+  const ptHudBackdropH = Math.round(ptHudFrameH * 0.088);
+  const ptHudBoxH = Math.round(ptHudFrameH * LS.wild.h);
+  const ptWildRankFont = Math.round(ptHudFrameH * LS.wild.h * 0.40);
+  const ptWildLabelFont = Math.max(8, Math.round(ptHudFrameH * LS.wild.h * 0.15));
+  const ptScoreFont = Math.round(ptHudFrameH * LS.score.h * 0.3);
+  // Your dealer "D" in portrait: same size as landscape (landscape derives it from
+  // its frame height, which is this proxy), so the badge is identical in both.
+  const ptDealerSize = Math.round(ptHudFrameH * 0.0487);
+  // Landscape action-button text: center it in the tall button (the portrait
+  // lineHeight/optical-lift nudge pushes it off-center when the button fills its box).
+  const lsBtnTextStyle = { fontSize: lsActionFont, lineHeight: Math.round(lsActionFont * 1.12), transform: [{ translateY: 0 }] };
+  // Portrait action-button text: same size/weight as landscape (btnText is already
+  // 15/SemiBold) but with the centered lineHeight and no optical lift, so the label
+  // sits dead-center now that the portrait button fills a tall box like landscape.
+  const ptBtnTextStyle = { lineHeight: 17, transform: [{ translateY: 0 }] };
+  // Hamburger: a dock control (like Hanger/TFL) — a square tied to frame height,
+  // centered horizontally in the right safe-area inset band (where the clock +
+  // wifi/battery cluster sits) and dropped just below it, so it tracks the island
+  // through rotation instead of landing on a guessed %. Falls back to the top-right
+  // corner on devices/simulators with no right inset.
+  const lsMenuSide = Math.round(frameH * 0.065);
+  // Shared anchor for the hamburger AND the stacked control-strip buttons below it, so the whole
+  // vertical control column lines up in the strip. (Same expression the hamburger used inline.)
+  const lsHamTop = frameH * LS_MENU_TOP - LS_MENU_BTN_H / 2;
+  const lsHamRight = insets.right > 8
+    ? -(insets.right + lsMenuSide) / 2 + frameW * LS_MENU_LEFT_NUDGE
+    : frameW * (1 - (LS.emerson.x + LS.emerson.w));
+  const lsStripStep = LS_MENU_BTN_H + LS_MENU_STRIP_GAP; // vertical pitch of the stacked buttons
+  // Menu panel: centered in the content area with the symmetric margins from the mockup.
+  const lsPanelW = Math.round(frameW * (1 - 2 * LS_PANEL_MH));
+  const lsPanelInnerW = lsPanelW - 32; // minus the panel's 16px horizontal padding, for the grid
   // ---- Reusable render pieces shared by the portrait + landscape layouts, so
-  //      the table, message, and action button never diverge between them. ----
-  const slotCardW = isLandscape ? 46 : 64;
+  //      the table, message, and action button never diverge between them.
+  //      (Hand/card sizing — lsFixedCardW / lsCardW / szLs — is computed above.) ----
+  // Stock/discard pile size: landscape scales with its frame; portrait uses the fixed
+  // card cap (NOT this round's shrinking card size) so the pile — and the center cluster
+  // it sits in — keeps the same height every round and never shifts on the next deal.
+  const slotCardW = isLandscape ? lsCardW : PT_CARD_CAP;
   const slotCardH = slotCardW * 1.4;
+  // Folded control row: the action button between the two piles, which get pushed outward
+  // by FOLD_PILE_GAP. (FOLD_ACTION_W/H, ACT_OPEN_H and foldActStyle are hoisted above the
+  // early-return — see the morph hook.)
+  const FOLD_PILE_GAP = 40;
 
-  const stockDiscard = (
-    <>
-      <Pressable
-        onPress={game.drawStock}
-        disabled={!awaitingDraw}
-        style={[styles.slot, isLandscape && styles.slotLs, { borderColor: awaitingDraw ? theme.accent : theme.line, backgroundColor: theme.card }]}
-      >
-        <View style={{ width: slotCardW, height: slotCardH, alignItems: 'center', justifyContent: 'center' }}>
+  const stockPile = (
+    <Pressable
+      onPress={game.drawStock}
+      disabled={!awaitingDraw || stockEmpty}
+      style={[styles.slot, isLandscape && { width: slotCardW + 24, minWidth: 0, padding: Math.round(slotCardW * 0.14), paddingBottom: Math.round(slotCardW * 0.1), gap: Math.round(slotCardW * 0.1), borderRadius: 12 }, { borderColor: (awaitingDraw && !stockEmpty) ? theme.accent : theme.line, backgroundColor: theme.card }]}
+    >
+      <View style={{ width: slotCardW, height: slotCardH, alignItems: 'center', justifyContent: 'center' }}>
+        {stockEmpty ? (
+          <View style={[styles.emptySlot, { borderColor: theme.line, width: '100%', height: '100%' }]}>
+            <Text style={[styles.emptyText, isLandscape && { fontSize: lsSlotLabel }, { color: theme.inkSoft }]}>Empty</Text>
+          </View>
+        ) : (
           <CardBack width={slotCardW} />
-        </View>
-        <Text style={[styles.slotLabel, { color: theme.inkSoft }]}>Stock</Text>
-      </Pressable>
+        )}
+      </View>
+      <Text numberOfLines={1} adjustsFontSizeToFit={!isLandscape} style={[styles.slotLabel, isLandscape && lsSlotLabelStyle, { color: theme.inkSoft }]}>Stock</Text>
+    </Pressable>
+  );
 
-      <Animated.View style={[styles.slot, isLandscape && styles.slotLs, discardSlotStyle]}>
-        <View style={{ width: slotCardW, height: slotCardH, alignItems: 'center', justifyContent: 'center' }}>
+  const discardPile = (
+    <Animated.View ref={discardMeasureRef} onLayout={measureDiscard} style={[styles.slot, isLandscape && { width: slotCardW + 24, minWidth: 0, padding: Math.round(slotCardW * 0.14), paddingBottom: Math.round(slotCardW * 0.1), gap: Math.round(slotCardW * 0.1), borderRadius: 12 }, discardSlotStyle]}>
+      <View style={{ width: slotCardW, height: slotCardH, alignItems: 'center', justifyContent: 'center' }}>
+        {/* Your own pile's exposed top is a legal draw (the engine allows it, and
+            when someone takes your top the card below surfaces here). So during
+            your draw phase it's tappable, ringed in accent to show it's live. */}
+        <Pressable
+          onPress={() => { if (awaitingDraw && myDiscardTop) game.drawDiscard(0); }}
+          disabled={!(awaitingDraw && myDiscardTop)}
+          style={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' }}
+        >
           {myDiscardTop ? (
             <Card rank={myDiscardTop.rank} suit={myDiscardTop.suit} width={slotCardW} />
           ) : (
             <View style={[styles.emptySlot, { borderColor: theme.line, width: '100%', height: '100%' }]}>
-              <Text style={[styles.emptyText, { color: theme.inkSoft }]}>Drop Here</Text>
+              <Text style={[styles.emptyText, isLandscape && { fontSize: lsSlotLabel }, { color: theme.inkSoft }]}>Drop Here</Text>
             </View>
           )}
-        </View>
-        <Text style={[styles.slotLabel, { color: theme.inkSoft }]}>Discard</Text>
-      </Animated.View>
+        </Pressable>
+        {awaitingDraw && myDiscardTop ? (
+          <View pointerEvents="none" style={{ position: 'absolute', left: -3, right: -3, top: -3, bottom: -3, borderWidth: 2, borderColor: theme.accent, borderRadius: Math.round(slotCardW * 0.14) }} />
+        ) : null}
+      </View>
+      <Text numberOfLines={1} adjustsFontSizeToFit={!isLandscape} style={[styles.slotLabel, isLandscape && lsSlotLabelStyle, { color: theme.inkSoft }]}>Discard</Text>
+    </Animated.View>
+  );
+
+  const stockDiscard = <>{stockPile}{discardPile}</>;
+
+  // The message box always shows the status line now. Laid-down melds render in
+  // the hand area (both orientations), not here — so the box no longer swaps to a
+  // meld tray on your final turn.
+  const msgInner = (
+    <>
+      <Text numberOfLines={3} adjustsFontSizeToFit style={[styles.msgText, isLandscape && { fontSize: lsMsgFont }, { color: theme.inkSoft }]}>{shortMessage}</Text>
     </>
   );
 
-  const msgInner =
-    me.meldsLaidDown && me.meldsLaidDown.length && hand.length > 0 ? (
-      <View style={styles.laidTray}>
-        <View style={styles.laidRow}>
-          <MeldGroups
-            melds={me.meldsLaidDown}
-            theme={theme}
-            cardW={me.meldsLaidDown.length >= 4 ? 22 : 26}
-            onPickUp={game.canLayDown ? game.pickUp : undefined}
-          />
-        </View>
-        <View style={styles.laidMeta}>
-          <Text style={[styles.laidOk, { color: theme.ok }]}>Laid down ✓</Text>
-          <Text style={[styles.laidHint, { color: theme.inkSoft }]}>tap to take back</Text>
-        </View>
+  // The action button's label / color / handler depend only on game phase — captured
+  // here once so it can render as the wide pill (portrait/landscape) OR the square
+  // between the piles (folded) without duplicating the phase logic.
+  const actionSpec =
+    state.phase === 'scoring' ? { onPress: () => { if (game.nextRound) game.nextRound(); }, label: 'Next Round →', bg: theme.ink, color: theme.paper } :
+    state.phase === 'gameOver' ? { onPress: () => game.newGame(), label: 'New Game', bg: theme.ink, color: theme.paper } :
+    game.canSlide ? { onPress: game.slide, label: 'Slide', bg: theme.accent, color: '#ffffff' } :
+    (game.canLayDown && game.hasLayableMeld) ? { onPress: () => { if (layValid) { game.layMeld(selected); setSelected([]); } }, label: 'Lay Down', bg: layValid ? theme.accent : theme.line, color: layValid ? '#ffffff' : theme.inkSoft, disabled: !layValid } :
+    { label: idleLabel, bg: theme.line, color: theme.inkSoft, idle: true };
+
+  const actionButton = actionSpec.idle ? (
+    <View style={[styles.slideBtn, isLandscape && styles.slideBtnLs, { backgroundColor: actionSpec.bg }]}>
+      <Text style={[styles.btnText, (isLandscape ? lsBtnTextStyle : ptBtnTextStyle), { color: actionSpec.color }]} numberOfLines={1} adjustsFontSizeToFit={isLandscape}>{actionSpec.label}</Text>
+    </View>
+  ) : (
+    <Pressable onPress={actionSpec.onPress} disabled={actionSpec.disabled} style={[styles.slideBtn, isLandscape && styles.slideBtnLs, { backgroundColor: actionSpec.bg }]}>
+      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.btnText, (isLandscape ? lsBtnTextStyle : ptBtnTextStyle), { color: actionSpec.color }]}>{actionSpec.label}</Text>
+    </Pressable>
+  );
+
+  // Upright action button for the folded layout — same spec, sits between the two piles,
+  // label stacked to fill the taller button.
+  const foldActionInner = (
+    <Text numberOfLines={3} adjustsFontSizeToFit style={[styles.foldActionText, { color: actionSpec.color }]}>{actionSpec.label}</Text>
+  );
+  // Fills its wrapper (the animated foldActStyle View) so the morph controls the size.
+  const foldedActionBtn = actionSpec.idle ? (
+    <View style={[styles.slideBtnSq, { width: '100%', height: '100%', backgroundColor: actionSpec.bg }]}>{foldActionInner}</View>
+  ) : (
+    <Pressable onPress={actionSpec.onPress} disabled={actionSpec.disabled} style={[styles.slideBtnSq, { width: '100%', height: '100%', backgroundColor: actionSpec.bg }]}>{foldActionInner}</Pressable>
+  );
+
+  // Hand content shared by both layouts: portrait wraps it in the flex column,
+  // landscape places it in its absolute box. Uses the active orientation's size.
+  const activeSz = isLandscape ? szLs : sz;
+
+  // ---- Lay-down display (landscape): once you've laid melds down on your post-
+  //      slide turn, show them as scaled, tappable groups at the LEFT of the hand
+  //      area with your remaining cards shifted to the right — one continuous row.
+  //      Tap a group to take it back while it's still your turn to rework it. ----
+  const laidMelds = me.meldsLaidDown || [];
+  const inLayMode = laidMelds.length > 0 && hand.length > 0;
+  // Orientation-appropriate budget for the laid-section + hand row: the hand's
+  // available width and the normal (max) card width in this orientation.
+  const layAvail = isLandscape ? lsAvail : available;
+  const layFixedCardW = isLandscape ? lsFixedCardW : Math.round(sz.cardW);
+
+  // The live hand uses a SINGLE Hand instance that stays at the same place in the
+  // tree whether or not melds are laid — so its internal card order (your manual
+  // arrangement) survives a lay-down instead of remounting and re-sorting.
+  let handCardW = activeSz.cardW;
+  let handOverlap = activeSz.overlap;
+  let laidSection = null;
+  // Portrait shows the laid melds in the scratch shelf (built below), so the hand
+  // row keeps its normal card size and the center cluster stays anchored. Landscape
+  // keeps the single combined row (laid melds to the left of the remaining hand).
+  if (inLayMode && isLandscape) {
+    const GROUP_GAP = 10;      // px between laid meld groups
+    const SECTION_GAP = 22;    // px between the laid section and your remaining hand
+    const GROUP_PADX = 16;     // meldGroup horizontal padding + border, per group
+    const numMelds = laidMelds.length;
+    const liveN = hand.length;
+    // Slot cost at half-overlap: a k-card group spans 1 + (k-1)*0.5 card-widths; the
+    // live hand is budgeted the same way so the whole row can share one card size.
+    const laidSlots = laidMelds.reduce((s, m) => s + 1 + (m.length - 1) * 0.5, 0);
+    const liveSlots = 1 + (liveN - 1) * 0.5;
+    const gapsPx = Math.max(0, numMelds - 1) * GROUP_GAP + SECTION_GAP + numMelds * GROUP_PADX;
+    // Largest card that fits the whole row, never bigger than the normal hand card.
+    let layCardW = Math.floor(Math.min(layFixedCardW, (layAvail - gapsPx) / (laidSlots + liveSlots)));
+    layCardW = Math.max(34, layCardW);
+    const laidWidth = laidMelds.reduce(
+      (w, m) => w + layCardW + (m.length - 1) * Math.round(layCardW * 0.5) + GROUP_PADX, 0
+    ) + Math.max(0, numMelds - 1) * GROUP_GAP;
+    const handAvail = Math.max(layCardW, layAvail - laidWidth - SECTION_GAP);
+    const liveFlat = layCardW * liveN;
+    const layOverlap = liveN > 1
+      ? Math.min(layCardW * 0.6, Math.max(Math.round(layCardW * 0.5),
+          liveFlat > handAvail ? (liveFlat - handAvail) / (liveN - 1) : Math.round(layCardW * 0.5)))
+      : 0;
+    handCardW = layCardW;
+    handOverlap = layOverlap;
+
+    // meldGroup adds paddingVertical:4 + 1px border, so its backdrop insets the card
+    // graphics 5px from the bottom. Shift the laid section down by that inset so the
+    // laid CARD GRAPHICS sit on the same baseline as the hand cards, with the
+    // backdrop extending below instead of floating the cards up.
+    const GROUP_V = 4 + 1;
+
+    laidSection = (
+      <View key="laid" style={{ flexDirection: 'row', alignItems: 'flex-end', gap: GROUP_GAP, marginRight: SECTION_GAP, transform: [{ translateY: GROUP_V }] }}>
+        <MeldGroups
+          melds={laidMelds}
+          theme={theme}
+          wildRank={round.wild}
+          cardW={layCardW}
+          onPickUp={game.canLayDown ? game.pickUp : undefined}
+        />
+      </View>
+    );
+  }
+
+  // Portrait: once you've slid, the laid melds live in the scratch shelf (the same
+  // space the set-aside tray used), so the board doesn't reflow and the center
+  // cluster stays put. When they don't all fit one row we spread them across TWO
+  // rows — the shelf (row 1) and the hand area (row 2) — so neither row grows: the
+  // leftover melds share the hand row with your remaining cards. Card size is the
+  // largest that keeps both rows within the width.
+  let trayLaidShelf = null;  // row 1 (the scratch shelf)
+  let trayLaidHand = null;   // row 2 melds, rendered to the left of your hand
+  if (!isLandscape && laidMelds.length > 0) {
+    const GROUP_GAP = 10, GROUP_PADX = 16;
+    const meldSpan = (m, w) => w + (m.length - 1) * Math.round(w * 0.5) + GROUP_PADX;
+    const rowWidth = (melds, w, liveN) => {
+      let tot = melds.reduce((s, m) => s + meldSpan(m, w), 0) + Math.max(0, melds.length - 1) * GROUP_GAP;
+      if (liveN > 0) tot += (melds.length > 0 ? GROUP_GAP : 0) + w + (liveN - 1) * Math.round(w * 0.5);
+      return tot;
+    };
+    const liveN = hand.length;
+    let shelfMelds = laidMelds, handMelds = [], laidW = Math.round(trayCardW);
+    // If everything fits the shelf in one row at full size, keep it on one row.
+    if (rowWidth(laidMelds, laidW, 0) > available) {
+      // Otherwise shrink until the melds split cleanly into two rows that both fit
+      // (row 2 also has to hold the remaining hand).
+      for (let w = Math.round(trayCardW); w >= 34; w -= 2) {
+        const row1 = [], row2 = [];
+        for (const m of laidMelds) (rowWidth([...row1, m], w, 0) <= available ? row1 : row2).push(m);
+        if (rowWidth(row1, w, 0) <= available && rowWidth(row2, w, liveN) <= available) {
+          shelfMelds = row1; handMelds = row2; laidW = w; break;
+        }
+        laidW = w; shelfMelds = row1; handMelds = row2; // keep the tightest attempt as fallback
+      }
+    }
+    const mkRow = (melds) => (
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: GROUP_GAP }}>
+        <MeldGroups melds={melds} theme={theme} wildRank={round.wild} cardW={laidW} onPickUp={game.canLayDown ? game.pickUp : undefined} />
+      </View>
+    );
+    if (shelfMelds.length) trayLaidShelf = mkRow(shelfMelds);
+    if (handMelds.length) {
+      // meldGroup's paddingVertical:4 + 1px border insets its card graphics 5px from the
+      // backdrop bottom. Push the laid melds DOWN by that inset (same as landscape) so the
+      // CARD GRAPHICS bottom-align with the hand cards and the backdrop hangs below them.
+      const GROUP_V = 4 + 1;
+      trayLaidHand = <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: GROUP_GAP, marginRight: GROUP_GAP, transform: [{ translateY: GROUP_V }] }}><MeldGroups melds={handMelds} theme={theme} wildRank={round.wild} cardW={laidW} onPickUp={game.canLayDown ? game.pickUp : undefined} /></View>;
+      // Match the live hand to the overflow melds so row 2 stays within the width.
+      handCardW = laidW;
+      handOverlap = Math.round(laidW * 0.5);
+    }
+  }
+
+  // One Hand element, reused in both the plain and lay-down layouts so React keeps
+  // the same instance (and its card order) across a lay-down.
+  const handEl = (
+    <Hand
+      key="hand"
+      cards={handMain}
+      cardW={handCardW}
+      overlap={handOverlap}
+      canDiscard={awaitingDiscard}
+      discardGuard={game.canLayDown && game.hasLayableMeld}
+      selectable={game.canLayDown && game.hasLayableMeld}
+      selectedIds={selected}
+      onDiscard={game.discard}
+      onDiscardBlocked={(id) => setPendingDiscard(id)}
+      onToggleSelect={toggleSelect}
+      onSetAside={useAside ? setAsideOne : undefined}
+      asideRanges={asideRanges}
+      hoverGroup={hoverGroup}
+      trayActive={trayActive}
+      dropActive={dropActive}
+      dragActive={dragActive}
+      discardRect={discardRect}
+    />
+  );
+
+  // Fully slid out (landscape): scale the laid melds DOWN so every group fits the hand width in
+  // one row — like the in-play hand does — instead of rendering at full size and clipping the
+  // right-hand groups off the screen. Floors at 28px; below that the ScrollView still scrolls.
+  let slidCardW = Math.round(activeSz.cardW);
+  if (hand.length === 0 && isLandscape && me.meldsLaidDown && me.meldsLaidDown.length) {
+    const GROUP_GAP = 10, GROUP_PADX = 14, CONTAINER_PADX = 8;
+    const sm = me.meldsLaidDown;
+    const slidSlots = sm.reduce((s, m) => s + 1 + (m.length - 1) * 0.5, 0); // half-overlap slot cost
+    const gapsPx = Math.max(0, sm.length - 1) * GROUP_GAP + sm.length * GROUP_PADX + CONTAINER_PADX;
+    slidCardW = Math.max(28, Math.floor(Math.min(lsFixedCardW, (lsAvail - gapsPx) / slidSlots)));
+  }
+
+  const handContent =
+    hand.length > 0 ? (
+      // Both orientations use this row (laid section + hand) so the Hand instance —
+      // and your card arrangement — persists whether or not any melds are laid, and
+      // the laid melds sit to the LEFT of your remaining cards instead of in the
+      // message box. laidSection is null when nothing is laid, leaving just the hand.
+      <View style={{ width: '100%', flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' }}>
+        {isLandscape ? laidSection : trayLaidHand}
+        {handEl}
+      </View>
+    ) : me.meldsLaidDown && me.meldsLaidDown.length && isLandscape ? (
+      // Finished/laid-down hand (landscape): show the melds at the SAME card size they
+      // had in play — no "You slid" caption, since the laid-down groups already say
+      // it. Scrolls if they run wide. Portrait shows these in the scratch shelf.
+      <View style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ alignSelf: 'stretch' }}
+          contentContainerStyle={styles.slidScroll}
+        >
+          <MeldGroups melds={me.meldsLaidDown} theme={theme} wildRank={round.wild} cardW={slidCardW} />
+        </ScrollView>
+      </View>
+    ) : (!isLandscape && trayLaidHand) ? (
+      // Finished (portrait): the overflow melds that didn't fit the shelf show here.
+      <View style={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
+        {trayLaidHand}
       </View>
     ) : (
-      <>
-        <Text style={[styles.msgText, { color: theme.inkSoft }]}>{isLandscape ? shortMessage : message}</Text>
-        {iAmDealer ? <DealerBadge theme={theme} style={styles.dealerBadgeMsg} /> : null}
-      </>
+      <Text style={[styles.emptyHand, { color: theme.inkSoft }]}>Hand empty.</Text>
     );
 
-  const actionButton =
-    state.phase === 'scoring' ? (
-      <Pressable
-        onPress={() => { if (game.nextRound) game.nextRound(); }}
-        style={[styles.slideBtn, { backgroundColor: theme.ink }]}
-      >
-        <Text style={[styles.btnText, { color: theme.paper }]}>Next Round →</Text>
-      </Pressable>
-    ) : state.phase === 'gameOver' ? (
-      <Pressable onPress={() => game.newGame()} style={[styles.slideBtn, { backgroundColor: theme.ink }]}>
-        <Text style={[styles.btnText, { color: theme.paper }]}>Start New Game</Text>
-      </Pressable>
-    ) : game.canSlide ? (
-      <Pressable onPress={game.slide} style={[styles.slideBtn, { backgroundColor: theme.accent }]}>
-        <Text style={[styles.btnText, { color: '#ffffff' }]}>Slide — Go Out!</Text>
-      </Pressable>
-    ) : game.canLayDown && game.hasLayableMeld ? (
-      <Pressable
-        onPress={() => { if (layValid) { game.layMeld(selected); setSelected([]); } }}
-        disabled={!layValid}
-        style={[styles.slideBtn, { backgroundColor: layValid ? theme.accent : theme.line }]}
-      >
-        <Text style={[styles.btnText, { color: layValid ? '#ffffff' : theme.inkSoft }]}>
-          {selected.length < 3
-            ? 'Select 3+ Cards to Lay Down'
-            : layValid
-              ? `Lay Down ${selected.length} Cards`
-              : 'Not a Valid Meld'}
-        </Text>
-      </Pressable>
-    ) : isLandscape ? null : (
-      <View style={[styles.slideBtn, { backgroundColor: theme.line }]}>
-        <Text style={[styles.btnText, { color: theme.inkSoft }]} numberOfLines={1}>{idleLabel}</Text>
+  // ---- Shared portrait/folded building blocks. The folded "laptop" layout reuses the
+  //      exact same pieces as the portrait column, just split into two halves. ----
+  const opponentsRow = (
+    <View style={[styles.oppRow, { minHeight: OPP_ROW_RESERVE, alignItems: 'flex-start', marginTop: PT_OPP_DOWN, transform: [{ translateX: PT_SHIFT_X }] }]}>
+      {topOpps.map((p) => (
+        <OpponentPanel
+          key={p.id}
+          player={p}
+          theme={theme}
+          isDealer={state.dealerIndex === p.seat}
+          isTurn={isOpponentTurn(p.seat)}
+          drawable={awaitingDraw}
+          cardW={sz.cardW}
+          nameSize={Math.round(sz.cardW * 0.26)}
+          dealerSize={Math.round(sz.cardW * 0.34)}
+          onDraw={() => game.drawDiscard(p.seat)}
+        />
+      ))}
+    </View>
+  );
+
+  const messageBox = (
+    <View style={[styles.msg, styles.ptMsgBox, { width: ptCtrlW, height: PT_CTRL_H, backgroundColor: theme.card, borderColor: theme.line }]}>
+      {msgInner}
+    </View>
+  );
+
+  const feltRowBlock = <View style={styles.feltRow}>{stockDiscard}</View>;
+
+  const actionWrap = (
+    <View style={{ width: ptCtrlW }}>
+      {actionButton}
+      {iAmDealer ? (
+        <DealerBadge
+          theme={theme}
+          size={ptDealerSize}
+          style={{ position: 'absolute', right: -Math.round(ptCtrlW * 0.25) - 30, bottom: -Math.round(ptDealerSize * 0.4) - 40, zIndex: 12 }}
+        />
+      ) : null}
+    </View>
+  );
+
+  const shelfBlock = (useAside || laidMelds.length > 0) ? (
+    <Animated.View style={[styles.trayRow, { minHeight: TRAY_RESERVE }, useAside ? trayStyle : styles.trayRowLaid]}>
+      {useAside ? (
+        handAside.length ? (
+          <View ref={trayRowRef} onLayout={measureTrayRow} style={styles.trayRowInner}>
+            {asideGroups.map((ids, gi) => (
+              <AsideGroup
+                key={`g${gi}`}
+                gi={gi}
+                cards={ids.map((id) => cardById[id]).filter(Boolean)}
+                cardW={trayCardW}
+                step={trayStep}
+                hotColor={theme.ok || theme.accent}
+                hoverGroup={hoverGroup}
+                hoverIndex={hoverIndex}
+                trayDrag={trayDrag}
+                asideRanges={asideRanges}
+                onReorderWithin={onReorderWithin}
+                onTrayAction={onTrayAction}
+                onGroupLayout={onGroupLayout}
+                selectable={game.canLayDown && game.hasLayableMeld}
+                selectedIds={selected}
+                onToggleSelect={toggleSelect}
+                canDiscard={awaitingDiscard}
+                discardGuard={game.canLayDown && game.hasLayableMeld}
+                onDiscard={game.discard}
+                onDiscardBlocked={(id) => setPendingDiscard(id)}
+              />
+            ))}
+          </View>
+        ) : (
+          <Text style={[styles.trayHint, { color: theme.inkSoft }]}>Lift a card up here — drop it on a stack to join it, or on empty space to start one</Text>
+        )
+      ) : trayLaidShelf}
+    </Animated.View>
+  ) : null;
+
+  const handBlock = (
+    <Animated.View style={[styles.handWrap, { minHeight: HAND_RESERVE, marginBottom: PT_HAND_UP }, handZStyle]}>
+      {handContent}
+    </Animated.View>
+  );
+
+  // Folded "laptop" body: TOP half (standing display) = opponents + status; BOTTOM half
+  // (flat on the desk) = stock/discard, action, scratch tray, hand. The top region is
+  // sized so its base lands on the physical crease; a small dead band straddles it.
+  const foldedLower = (
+    <View style={{ flex: 1 }}>
+      <View style={{ height: foldTopRegionH }}>
+        <View style={{ height: FOLD_OPP_DOWN }} />
+        <Animated.View style={foldOppStyle}>{opponentsRow}</Animated.View>
+        <View style={{ flex: 1 }} />
+        <Animated.View style={foldMsgStyle}>
+          <View style={{ alignItems: 'center', marginBottom: FOLD_MSG_UP, transform: [{ translateX: PT_SHIFT_X }] }}>{messageBox}</View>
+        </Animated.View>
       </View>
-    );
+      <View style={{ height: FOLD_HINGE_GAP }} />
+      {/* justifyContent flex-end pins the scratch + hand to the very bottom (same spot as
+          portrait). When the bottom half is tight the spacer collapses and the control row
+          rides UP toward the crease instead of shoving the hand down off its mark. */}
+      <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+        {/* Stock + discard pushed OUT to the edges, with the square action button in the
+            middle between them — one row instead of the wide pill below the piles. */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: FOLD_PILE_GAP, transform: [{ translateX: PT_SHIFT_X }] }}>
+          {/* zIndex 2 on both piles so they layer ON TOP of the action button (zIndex 1) as they
+              travel over it — otherwise the later sibling (discard) covers the button while the
+              earlier one (stock) hides behind it. */}
+          <Animated.View style={[foldStockStyle, { zIndex: 2 }]}>{stockPile}</Animated.View>
+          {/* Fixed-width center slot. The action button MORPHS its width, which — if it were a
+              plain flex child — would reflow the row and shove the piles sideways (fighting
+              their own travel). So the slot's width is fixed at the folded button width and the
+              morphing button is layered INSIDE it (overflow-centered), free to change size
+              without moving anything. That folded width is also where the piles were measured,
+              so the resting spread is unchanged and the piles ride only their own translate. */}
+          <View style={{ width: FOLD_ACTION_W, alignItems: 'center', justifyContent: 'center', zIndex: 1 }}>
+            <Animated.View style={foldActStyle}>{foldedActionBtn}</Animated.View>
+          </View>
+          <Animated.View style={[foldDiscardStyle, { zIndex: 2 }]}>{discardPile}</Animated.View>
+          {/* Your dealer "D", shown in the folded layout too (lower-right of the controls). */}
+          {iAmDealer ? (
+            <DealerBadge theme={theme} size={ptDealerSize} style={{ position: 'absolute', right: 8, bottom: 6, zIndex: 12 }} />
+          ) : null}
+        </View>
+        <View style={{ flex: 1 }} />
+        {shelfBlock}
+        {/* Match the open layout's shelf→hand spacing: portrait adds the content gap (9)
+            on top of the shelf's marginBottom; the folded column has no gap, so add it. */}
+        <View style={{ height: 9 }} />
+        {handBlock}
+      </View>
+    </View>
+  );
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.paper, paddingTop: insets.top + 2, paddingBottom: isLandscape ? insets.bottom : 0, paddingLeft: Math.max(16, insets.left), paddingRight: Math.max(16, insets.right), minHeight: winH }]}>
+    <View style={[styles.root, { backgroundColor: theme.paper, paddingTop: insets.top + 2, paddingBottom: isLandscape ? insets.bottom : insets.bottom + FOOTER_BOTTOM_PAD, paddingLeft: lsPadL, paddingRight: lsPadR, minHeight: winH }]}>
+      {SHOW_FOLD_DEBUG ? (() => {
+        const scr = Dimensions.get('screen');
+        const win = Dimensions.get('window');
+        return (
+          <View pointerEvents="none" style={{ position: 'absolute', top: insets.top + 2, left: 0, right: 0, alignItems: 'center', zIndex: 9999 }}>
+            <View style={{ backgroundColor: 'rgba(0,0,0,0.78)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 }}>
+              <Text style={{ color: '#fff', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 11, lineHeight: 15 }}>
+                {`beat ${foldBeat}   chg ${foldChg}\n`}
+                {`hinge ${hingeStr}\n`}
+                {`win ${Math.round(width)}×${Math.round(winH)}  ar ${(winH / width).toFixed(3)}\n`}
+                {`scr ${Math.round(scr.width)}×${Math.round(scr.height)}  winDim ${Math.round(win.width)}×${Math.round(win.height)}\n`}
+                {`evt ${foldLast}\n`}
+                {`ins T${Math.round(insets.top)} R${Math.round(insets.right)} B${Math.round(insets.bottom)} L${Math.round(insets.left)}  ${Platform.OS}`}
+              </Text>
+            </View>
+          </View>
+        );
+      })() : null}
       {/* Everything above the footer lives in this flex region and spaces out
           within it — so the footer is always pinned to the bottom and never
           drifts when the hand empties on a slide. */}
@@ -764,116 +1775,126 @@ export default function TableScreen({ onReplayIntro }) {
       {/* Top bar — wordmark + menu with the round bar tucked beneath; one locked
           unit at the top. Everything below spaces evenly down to the footer. */}
       {isLandscape ? (
-        <View style={styles.lsTopBand}>
-          {/* Left corner: wordmark and WILD chip on one line. */}
-          <View style={styles.lsCorner}>
-            <View style={styles.lsCornerRow}>
-              <Text style={[styles.wordmark, { color: theme.ink }]}>
-                SL<Text style={{ color: theme.accent }}>I</Text>DE
-              </Text>
-              <Pressable onPress={() => setShowRounds(true)} hitSlop={6}>
-                <WildChip rank={round.wild} theme={theme} onLayout={onWildLayout} compact />
-              </Pressable>
-            </View>
+        <>
+          {/* Unified backing card behind Wild / Round / Score (matches portrait). */}
+          <View style={{ position: 'absolute', left: frameW * 0.22, top: frameH * 0.0135, width: frameW * 0.56, height: frameH * 0.088, backgroundColor: theme.card, borderColor: theme.line, borderWidth: 1, borderRadius: Math.round(frameH * 0.02) }} />
+          {/* Header + Parker, each positioned absolutely by the LS layout map. */}
+          <View style={[lsBox('logo'), styles.lsCenterBox]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.wordmark, { fontSize: lsLogoFont, color: theme.ink }]}>
+              SL<Text style={{ color: theme.accent }}>I</Text>DE
+            </Text>
+          </View>
+
+          <Pressable onPress={() => setShowRounds(true)} style={[lsBox('wild'), styles.lsWild, { borderColor: theme.accent }]}>
+            <Text style={[styles.lsWildLabel, { fontSize: lsWildLabelFont, color: theme.accent }]}>Wild</Text>
+            <Text style={[styles.lsWildRank, { fontSize: lsWildRankFont, color: theme.accent }]}>{round.wild}</Text>
+          </Pressable>
+
+          <View style={[lsBox('round'), styles.lsCenterBox]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.lsRoundText, { fontSize: lsRoundFont, color: theme.ink }]}>
+              Round {round.round} of 12
+            </Text>
             {round.mult > 1 ? (
-              <Text style={[styles.headerBonus, { color: theme.accent }]}>
+              <Text numberOfLines={1} style={[styles.headerBonus, { fontSize: Math.round(lsRoundFont * 0.5), color: theme.accent }]}>
                 {round.mult === 3 ? 'Triple Points' : 'Double Points'}
               </Text>
             ) : null}
           </View>
 
-          {/* Center: round over the far-side seat (Parker). */}
-          <View style={styles.lsHeaderCenter}>
-            <Text style={[styles.lsRoundText, { color: theme.ink }]}>Round {round.round} of 12</Text>
-            {oppMid ? (
-              <View style={styles.parkerNudge}>
-                <OpponentPanel
-                  player={oppMid}
-                  theme={theme}
-                  isDealer={state.dealerIndex === oppMid.seat}
-                  isTurn={isOpponentTurn(oppMid.seat)}
-                  drawable={awaitingDraw}
-                  isFirstSlider={state.firstSliderIndex === oppMid.seat}
-                  compact
-                  onDraw={() => game.drawDiscard(oppMid.seat)}
-                />
-              </View>
-            ) : null}
-          </View>
+          <Pressable onPress={() => setShowScores(true)} style={[lsBox('score'), styles.lsBtnBox, { borderColor: theme.ink }]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.scoreBtnText, { fontSize: lsScoreFont, color: theme.ink }]}>Score</Text>
+          </Pressable>
 
-          {/* Right corner: Score and hamburger on one line (hamburger at the edge). */}
-          <View style={styles.lsRightCorner}>
-            <View style={styles.lsRightRow}>
-              <Pressable
-                onPress={() => setShowScores(true)}
-                style={[styles.scoreBtn, chipSize && { width: chipSize.width, height: chipSize.height }, { borderColor: theme.ink }]}
-              >
-                <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.scoreBtnText, { color: theme.ink }]}>Score</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setMenuOpen(true)}
-                hitSlop={10}
-                style={[styles.menuBtn, { borderColor: theme.line, backgroundColor: theme.card }]}
-              >
-                <Hamburger color={theme.ink} />
-              </Pressable>
+          {/* Same button as portrait — the menuBtn box + <Hamburger> graphic.
+              Vertically centered on the HUD band (LS_MENU_TOP). Horizontally: when the Dynamic
+              Island is on the RIGHT (insets.right large → wide right margin), it docks into that
+              right inset band (clear of the island, which sits low); when the island is on the
+              LEFT (no right inset), it aligns its right edge with the Emerson card's right edge. */}
+          <Pressable
+            onPress={() => setMenuOpen((o) => !o)}
+            hitSlop={10}
+            style={[styles.menuBtn, { position: 'absolute', top: lsHamTop, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
+          >
+            <Hamburger color={theme.ink} />
+          </Pressable>
+
+          {oppMid ? (
+            <View style={lsBox('parker')}>
+              <OpponentPanel
+                player={oppMid}
+                theme={theme}
+                isDealer={state.dealerIndex === oppMid.seat}
+                isTurn={isOpponentTurn(oppMid.seat)}
+                drawable={awaitingDraw}
+                fill
+                cardW={lsCardW}
+                nameSize={lsOppNameSize}
+                dealerSize={lsDealerSize}
+                onDraw={() => game.drawDiscard(oppMid.seat)}
+              />
             </View>
-          </View>
-        </View>
+          ) : null}
+        </>
       ) : (
-      <View style={styles.topBar}>
-      {/* Header */}
-      <View style={styles.bar}>
-        <Text style={[styles.wordmark, { color: theme.ink }]}>
-          SL<Text style={{ color: theme.accent }}>I</Text>DE
-        </Text>
-        <Pressable
-          onPress={() => setMenuOpen(true)}
-          hitSlop={10}
-          style={[styles.menuBtn, { borderColor: theme.line, backgroundColor: theme.card }]}
-        >
-          <Hamburger color={theme.ink} />
-        </Pressable>
-      </View>
+      <>
+      {/* Menu — decoupled from the header so it can sit just below the status
+          icons (top-right), independent of where the title row lands. */}
+      <Pressable
+        onPress={() => setMenuOpen(true)}
+        hitSlop={10}
+        style={[styles.menuBtn, { position: 'absolute', top: 6, right: 8, zIndex: 30, borderColor: theme.line, backgroundColor: theme.card }]}
+      >
+        <Hamburger color={theme.ink} />
+      </Pressable>
 
-      {/* Double/Triple points notice — sits between the header line and the
-          round box on Q/K/A rounds, centered. */}
-      {round.mult > 1 ? (
-        <View style={styles.bonusRow}>
-          <Text style={[styles.headerBonus, { color: theme.accent }]}>
-            {round.mult === 3 ? 'Triple Points' : 'Double Points'}
+      <View style={[styles.topBar, { marginTop: -Math.round(insets.top * 0.82) }]}>
+      {/* One-row header, pulled up level with the status icons: SLIDE on the left,
+          the inline Wild / Round / Score bar centered (unstacked, like landscape). A
+          balanced right spacer keeps the round bar screen-centered without the menu. */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 4 }}>
+        <View style={{ minWidth: 92, justifyContent: 'center' }}>
+          <Text style={[styles.wordmark, { color: theme.ink, marginLeft: 12 }]}>
+            SL<Text style={{ color: theme.accent }}>I</Text>DE
           </Text>
         </View>
-      ) : null}
-
-      {/* Round bar (compact) */}
-      <View style={[styles.roundBar, { backgroundColor: theme.card, borderColor: theme.line }]}>
-        <Pressable onPress={() => setShowRounds(true)} hitSlop={6}>
-          <WildChip rank={round.wild} theme={theme} onLayout={onWildLayout} />
-        </Pressable>
-        <View style={styles.roundMeta}>
-          <Text style={[styles.roundLabel, { color: theme.inkSoft }]}>Round</Text>
-          <View style={styles.roundValueRow}>
-            <View style={styles.roundNumSlot}>
-              <Text numberOfLines={1} style={[styles.roundNum, { color: theme.ink }]}>{round.round}</Text>
+        <View style={{ flex: 1, alignItems: 'center', transform: [{ translateX: PT_SHIFT_X }] }}>
+          <View style={[styles.roundBar, { minHeight: ptHudBackdropH, marginTop: 0, backgroundColor: theme.card, borderColor: theme.line }]}>
+            <Pressable onPress={() => setShowRounds(true)} hitSlop={6}>
+              <WildChip rank={round.wild} theme={theme} compact onLayout={onWildLayout} labelFont={ptWildLabelFont} rankFont={ptWildRankFont} height={ptHudBoxH} />
+            </Pressable>
+            {/* Round + Double Points stacked INSIDE the pill, like landscape. The pill
+                is a fixed height, so the bonus line appears without resizing or shifting
+                anything between normal and bonus rounds. */}
+            <View style={{ alignItems: 'center', justifyContent: 'center', marginHorizontal: 11 }}>
+              <Text numberOfLines={1} style={[styles.lsRoundText, { fontSize: 16, color: theme.ink }]}>
+                Round {round.round} of 12
+              </Text>
+              {round.mult > 1 ? (
+                <Text numberOfLines={1} style={[styles.headerBonus, { fontSize: 8, marginTop: 1, color: theme.accent }]}>
+                  {round.mult === 3 ? 'Triple Points' : 'Double Points'}
+                </Text>
+              ) : null}
             </View>
-            <Text style={[styles.roundOf, { color: theme.inkSoft }]}>of</Text>
-            <View style={styles.roundNumSlot}>
-              <Text numberOfLines={1} style={[styles.roundNum, { color: theme.ink }]}>12</Text>
-            </View>
+            <Pressable
+              onPress={() => setShowScores(true)}
+              style={[styles.scoreBtn, chipSize && { width: chipSize.width, height: chipSize.height }, { borderColor: theme.ink }]}
+            >
+              <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.scoreBtnText, { fontSize: ptScoreFont, color: theme.ink }]}>
+                Score
+              </Text>
+            </Pressable>
           </View>
         </View>
-        <Pressable
-          onPress={() => setShowScores(true)}
-          style={[styles.scoreBtn, chipSize && { width: chipSize.width, height: chipSize.height }, { borderColor: theme.ink }]}
-        >
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.scoreBtnText, { color: theme.ink }]}>
-            Score
-          </Text>
-        </Pressable>
+        <View style={{ minWidth: 92 }} />
       </View>
       </View>
+      </>
       )}
+
+      {/* Folded "laptop" posture: the HUD above stays put; everything else splits into
+          the standing top half and the flat bottom half. Portrait blocks below are
+          gated off (&& !folded) so this is the sole body when folded. */}
+      {folded ? foldedLower : null}
 
       {/* Landscape side seats (Sawyer + Emerson) — one shared, absolutely
           positioned row anchored just below the header so the two are ALWAYS
@@ -882,190 +1903,151 @@ export default function TableScreen({ onReplayIntro }) {
           their differing heights can't desync the seats. box-none lets touches
           fall through the gap to the table while the panels stay tappable. */}
       {isLandscape ? (
-        <View style={styles.lsSeatRow} pointerEvents="box-none">
+        <>
           {oppLeft ? (
-            <OpponentPanel
-              player={oppLeft}
-              theme={theme}
-              isDealer={state.dealerIndex === oppLeft.seat}
-              isTurn={isOpponentTurn(oppLeft.seat)}
-              drawable={awaitingDraw}
-              isFirstSlider={state.firstSliderIndex === oppLeft.seat}
-              compact
-              onDraw={() => game.drawDiscard(oppLeft.seat)}
-            />
-          ) : (
-            <View style={styles.lsSeatSpacer} />
-          )}
+            <View style={lsBox('sawyer')}>
+              <OpponentPanel
+                player={oppLeft}
+                theme={theme}
+                isDealer={state.dealerIndex === oppLeft.seat}
+                isTurn={isOpponentTurn(oppLeft.seat)}
+                drawable={awaitingDraw}
+                fill
+                cardW={lsCardW}
+                nameSize={lsOppNameSize}
+                dealerSize={lsDealerSize}
+                onDraw={() => game.drawDiscard(oppLeft.seat)}
+              />
+            </View>
+          ) : null}
           {oppRight ? (
-            <OpponentPanel
-              player={oppRight}
-              theme={theme}
-              isDealer={state.dealerIndex === oppRight.seat}
-              isTurn={isOpponentTurn(oppRight.seat)}
-              drawable={awaitingDraw}
-              isFirstSlider={state.firstSliderIndex === oppRight.seat}
-              compact
-              onDraw={() => game.drawDiscard(oppRight.seat)}
-            />
-          ) : (
-            <View style={styles.lsSeatSpacer} />
-          )}
-        </View>
+            <View style={lsBox('emerson')}>
+              <OpponentPanel
+                player={oppRight}
+                theme={theme}
+                isDealer={state.dealerIndex === oppRight.seat}
+                isTurn={isOpponentTurn(oppRight.seat)}
+                drawable={awaitingDraw}
+                fill
+                cardW={lsCardW}
+                nameSize={lsOppNameSize}
+                dealerSize={lsDealerSize}
+                onDraw={() => game.drawDiscard(oppRight.seat)}
+              />
+            </View>
+          ) : null}
+        </>
       ) : null}
 
-      {/* Top opponents — portrait only; landscape shows them in the header band. */}
-      {!isLandscape ? (
-      <View style={styles.oppRow}>
-        {topOpps.map((p) => (
-          <OpponentPanel
-            key={p.id}
-            player={p}
-            theme={theme}
-            isDealer={state.dealerIndex === p.seat}
-            isTurn={isOpponentTurn(p.seat)}
-            drawable={awaitingDraw}
-            isFirstSlider={state.firstSliderIndex === p.seat}
-            onDraw={() => game.drawDiscard(p.seat)}
-          />
-        ))}
-      </View>
-      ) : null}
+      {/* Top opponents — portrait only; landscape shows them in the header band,
+          folded shows them in the top half. */}
+      {!isLandscape && !folded ? opponentsRow : null}
+
+      {/* Small flexible gap under the opponents (portrait), so the center row
+          clears them instead of sitting flush. Paired PT_DROP:1 with the big gap
+          below the center row. */}
+      {!isLandscape && !folded ? <View style={{ flex: 1 }} /> : null}
 
       {/* Middle band. Landscape: message bubble | stock+discard | action button
-          on one row, so nothing is pinned to the bottom. Portrait: the classic
-          centered table with optional side seats. */}
+          on one row. Portrait: the same three elements stacked vertically and
+          centered — message, then stock/discard, then action button. */}
       {isLandscape ? (
-        <View style={styles.lsTableRow}>
-          {/* Left column: message bubble (seat moved to the shared row above). */}
-          <View style={styles.lsTableSide}>
-            <View style={[styles.msg, styles.lsMsgBubble, { backgroundColor: theme.card, borderColor: theme.line }]}>
-              {msgInner}
-            </View>
+        <>
+          <View style={[lsBox('table'), styles.lsCenterBox]}>
+            <View style={[styles.feltRow, { gap: Math.round(lsCardW * 0.24) }]}>{stockDiscard}</View>
+            {/* Your dealer "D" floats in the white space just OUTSIDE the
+                stock/discard box's lower-right — a fixed spot above your hand that
+                reads as yours, not as part of the discard pile. */}
+            {iAmDealer ? <DealerBadge theme={theme} style={{ position: 'absolute', bottom: -Math.round(frameH * 0.004), right: -(lsDealerSize + 8), zIndex: 10 }} size={lsDealerSize} /> : null}
           </View>
-
-          {/* Center: the table (stock + discard). */}
-          <View style={styles.lsTableCenter}>
-            <View style={styles.feltRow}>{stockDiscard}</View>
+          <View style={[lsBox('message'), styles.msg, styles.lsCenterBox, { minHeight: 0, backgroundColor: theme.card, borderColor: theme.line }]}>
+            {msgInner}
           </View>
-
-          {/* Right column: action button (seat moved to the shared row above). */}
-          <View style={styles.lsTableSide}>
-            <View style={styles.lsActionSlot}>{actionButton}</View>
+          <View style={[lsBox('action'), styles.lsCenterBox]}>
+            {actionButton}
           </View>
-        </View>
-      ) : (
-      <View style={styles.tableRow}>
-        {leftOpp ? (
-          <View style={styles.sideCol}>
-            <OpponentPanel
-              player={leftOpp}
-              theme={theme}
-              isDealer={state.dealerIndex === leftOpp.seat}
-              isTurn={isOpponentTurn(leftOpp.seat)}
-              drawable={awaitingDraw}
-              isFirstSlider={state.firstSliderIndex === leftOpp.seat}
-              compact={isLandscape}
-              onDraw={() => game.drawDiscard(leftOpp.seat)}
-            />
-          </View>
-        ) : null}
-
-        <View style={styles.tableCenter}>
-          <View style={styles.feltRow}>{stockDiscard}</View>
-        </View>
-
-        {rightOpp ? (
-          <View style={styles.sideCol}>
-            <OpponentPanel
-              player={rightOpp}
-              theme={theme}
-              isDealer={state.dealerIndex === rightOpp.seat}
-              isTurn={isOpponentTurn(rightOpp.seat)}
-              drawable={awaitingDraw}
-              isFirstSlider={state.firstSliderIndex === rightOpp.seat}
-              compact={isLandscape}
-              onDraw={() => game.drawDiscard(rightOpp.seat)}
-            />
-          </View>
-        ) : null}
+        </>
+      ) : folded ? null : (
+      <View style={[styles.ptMid, { transform: [{ translateX: PT_SHIFT_X }] }]}>
+        {/* Message box above the stock/discard (between it and the opponents),
+            action button below it (between it and your hand). Both are a fixed
+            width so they read as centered pills, not full-width bars. */}
+        {messageBox}
+        {feltRowBlock}
+        {actionWrap}
       </View>
       )}
 
-      {/* Status slot — fixed height. Normally shows the turn prompt. Once you've
-          laid a meld on your final turn (and still hold cards), the same slot
-          swaps to a horizontally-scrollable tray of those melds, so nothing
-          below it shifts. The old separate strip above the hand is gone. */}
-      {!isLandscape ? (
-      <View style={[styles.msg, { backgroundColor: theme.card, borderColor: theme.line }]}>
-        {msgInner}
-      </View>
-      ) : null}
+      {/* Big flexible gap below the center row (portrait): the stock/discard sits
+          in the upper third and the hand drops to the bottom, using the vertical
+          room this orientation has. Weighted PT_DROP:1 against the smaller gap
+          under the opponents (inserted above the center row). */}
+      {!isLandscape && !folded ? <View style={{ flex: PT_DROP }} /> : null}
 
-      {/* Flexible spacers above + below the hand split the leftover height by
-          HAND_DROP:1, so the hand sits low (near the button) with a gap above
-          it rather than jammed against it. Top cluster stays anchored. */}
-      {!isLandscape ? <View style={{ flex: HAND_DROP }} /> : null}
+      {/* Set-aside tray (portrait): a shelf just above the hand. Folded uses it in the
+          bottom half instead. */}
+      {!isLandscape && !folded ? shelfBlock : null}
 
       {/* Your hand. When you've slid, your hand is empty — so use that space to
           show the melds you laid down, sized to fit, rather than cramming them
           above the message. */}
-      <Animated.View style={[styles.handWrap, { minHeight: HAND_RESERVE }, isLandscape && { transform: [{ translateY: HAND_LIFT }] }, handZStyle]}>
-        {hand.length > 0 ? (
-          <Hand
-            cards={hand}
-            cardW={sz.cardW}
-            overlap={sz.overlap}
-            canDiscard={awaitingDiscard}
-            discardGuard={game.canLayDown && game.hasLayableMeld}
-            selectable={game.canLayDown && game.hasLayableMeld}
-            selectedIds={selected}
-            onDiscard={game.discard}
-            onDiscardBlocked={(id) => setPendingDiscard(id)}
-            onToggleSelect={toggleSelect}
-            dropActive={dropActive}
-            dragActive={dragActive}
-          />
-        ) : me.meldsLaidDown && me.meldsLaidDown.length ? (
-          <View style={styles.slidMelds}>
-            <Text style={[styles.slidCaption, { color: theme.ok }]}>
-              {me.hasSlid ? 'You slid ✓' : 'Laid down ✓'}
-            </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={{ alignSelf: 'stretch', height: 50 }}
-              contentContainerStyle={styles.slidScroll}
-            >
-              <MeldGroups melds={me.meldsLaidDown} theme={theme} cardW={26} />
-            </ScrollView>
+      {isLandscape ? (
+        <Animated.View style={[lsBox('hand'), styles.handWrap, handZStyle]}>
+          {handContent}
+        </Animated.View>
+      ) : folded ? null : (
+        <Animated.View style={[styles.handWrap, { minHeight: HAND_RESERVE, marginBottom: PT_HAND_UP }, handZStyle]}>
+          {handContent}
+        </Animated.View>
+      )}
+
+      {/* Landscape menu — an IN-TREE panel over the playable area (not a full-screen Modal), so the
+          system control strip stays visible. Centered in the content area with the symmetric
+          margins from the mockup; its close/back controls stack in the strip below the hamburger.
+          Portrait/folded keep the bottom-sheet MenuOverlay below. */}
+      {isLandscape && menuOpen ? (
+        <>
+          {/* Transparent catcher — still dismisses on an outside tap, but no grey dim, so the
+              panel reads as floating over the board (its shadow does the lifting). */}
+          <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent', zIndex: 45 }]} />
+          <View style={[styles.lsMenuPanel, {
+            left: frameW * LS_PANEL_MH, right: frameW * LS_PANEL_MH,
+            top: frameH * LS_PANEL_MV, bottom: frameH * LS_PANEL_MV,
+            backgroundColor: theme.paper, borderColor: theme.line,
+          }]}>
+            <Text style={[styles.lsMenuTitle, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : 'Menu'}</Text>
+            <MenuContent
+              view={menuView} setView={setMenuView} theme={theme}
+              mode={mode} setMode={setMode} cardBack={cardBack} setCardBack={setCardBack}
+              onNewGame={() => game.newGame()} onReplayIntro={onReplayIntro}
+              onClose={() => setMenuOpen(false)} availW={lsPanelInnerW}
+            />
           </View>
-        ) : (
-          <Text style={[styles.emptyHand, { color: theme.inkSoft }]}>Hand empty.</Text>
-        )}
-      </Animated.View>
-
-      {/* Lower half of the hand spacer pair (weight 1 against HAND_DROP above).
-          Landscape: a fixed 14 so the hand's bottom padding matches the players' top. */}
-      {!isLandscape ? <View style={{ flex: 1 }} /> : null}
-      </View>
-
-      {/* Footer: round-end navigation if scoring/over; else Slide or Lay Down.
-          The button lives in a constant-height slot, so whether or not a button
-          is showing the footer never changes height — nothing above it shifts. */}
-      {!isLandscape ? (
-      <View style={[styles.footer, { paddingBottom: insets.bottom + FOOTER_BOTTOM_PAD }]}>
-        <View style={styles.footerSlot}>
-          {actionButton}
-        </View>
-      </View>
+          {/* X (close) stacked below the hamburger; ‹ back appears above it in Settings. */}
+          <Pressable
+            onPress={() => setMenuOpen(false)} hitSlop={10}
+            style={[styles.menuBtn, { position: 'absolute', top: lsHamTop + lsStripStep, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
+          >
+            <CloseGlyph color={theme.ink} />
+          </Pressable>
+          {menuView === 'settings' ? (
+            <Pressable
+              onPress={() => setMenuView('menu')} hitSlop={10}
+              style={[styles.menuBtn, { position: 'absolute', top: lsHamTop + lsStripStep * 2, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
+            >
+              <BackGlyph color={theme.ink} />
+            </Pressable>
+          ) : null}
+        </>
       ) : null}
+      </View>
 
       {resultOpen && (state.phase === 'scoring' || state.phase === 'gameOver') ? (
         <ResultOverlay
           state={state}
           theme={theme}
-          insets={insets}
+          shift={lsCenterShift}
+          shiftY={foldOverlayShiftY}
           onDismiss={() => setResultOpen(false)}
         />
       ) : null}
@@ -1074,28 +2056,33 @@ export default function TableScreen({ onReplayIntro }) {
         <ScoresOverlay
           state={state}
           theme={theme}
+          shift={lsCenterShift}
+          shiftY={foldOverlayShiftY}
           onClose={() => setShowScores(false)}
           onHistory={() => { setShowScores(false); setShowHistory(true); }}
         />
       ) : null}
 
       {showHistory ? (
-        <HistoryOverlay history={game.history} theme={theme} onClose={() => setShowHistory(false)} />
+        <HistoryOverlay history={game.history} theme={theme} shift={lsCenterShift} shiftY={foldOverlayShiftY} folded={folded} foldMaxW={foldOverlayMaxW} foldMaxH={foldOverlayMaxH} onClose={() => setShowHistory(false)} />
       ) : null}
 
       {showRounds ? (
-        <RoundsOverlay state={state} theme={theme} onClose={() => setShowRounds(false)} />
+        <RoundsOverlay state={state} theme={theme} shift={lsCenterShift} shiftY={foldOverlayShiftY} onClose={() => setShowRounds(false)} />
       ) : null}
 
       {pendingDiscard != null ? (
         <ConfirmDiscardOverlay
           theme={theme}
+          shift={lsCenterShift}
+          shiftY={foldOverlayShiftY}
           onLayDownFirst={() => setPendingDiscard(null)}
           onDiscardAnyway={() => { const id = pendingDiscard; setPendingDiscard(null); game.discard(id); }}
         />
       ) : null}
 
-      <MenuOverlay visible={menuOpen} onClose={() => setMenuOpen(false)} onNewGame={() => game.newGame()} onReplayIntro={onReplayIntro} />
+      {/* Portrait / folded: the bottom-sheet menu. Landscape uses the in-tree panel above. */}
+      <MenuOverlay visible={menuOpen && !isLandscape} onClose={() => setMenuOpen(false)} onNewGame={() => game.newGame()} onReplayIntro={onReplayIntro} />
     </View>
   );
 }
@@ -1103,7 +2090,13 @@ export default function TableScreen({ onReplayIntro }) {
 const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 16 },
   content: { flex: 1, gap: 9 },
-  contentLs: { justifyContent: 'space-between', paddingBottom: 14 },
+  contentLs: { position: 'relative' },
+  lsCenterBox: { alignItems: 'center', justifyContent: 'center' },
+  lsWild: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 2, borderRadius: 10, backgroundColor: alpha(ACCENT, 8) },
+  lsWildLabel: { fontFamily: 'Outfit_700Bold', letterSpacing: 1, textTransform: 'uppercase' },
+  lsWildRank: { fontFamily: 'Outfit_900Black' },
+  lsBtnBox: { alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderRadius: 10 },
+  slideBtnLs: { width: '100%', height: '100%', borderRadius: 14 },
   topBar: { zIndex: 12 },
   lsTopStrip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, paddingVertical: 6 },
   lsTopBand: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingHorizontal: 6, paddingTop: 14, gap: 8, zIndex: 12 },
@@ -1120,18 +2113,24 @@ const styles = StyleSheet.create({
   lsTopRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   lsRoundText: { fontFamily: 'Outfit_700Bold', fontSize: 14 },
   loading: { alignItems: 'center', justifyContent: 'center' },
-  bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   wordmark: { fontFamily: 'Outfit_900Black', fontSize: 24, letterSpacing: -0.5 },
 
   menuBtn: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
   burger: { width: 20, height: 14, justifyContent: 'space-between', alignItems: 'flex-end' },
   burgerBar: { height: 2, borderRadius: 2, width: '100%' },
   burgerBarMid: { height: 2, borderRadius: 2, width: 13 }, // middle line shorter on the left; right edges align
+  glyphBox: { width: 20, height: 18, alignItems: 'center', justifyContent: 'center' },
+  glyphBar: { position: 'absolute', width: 18, height: 2.2, borderRadius: 2 },
+  chevBar: { position: 'absolute', left: 4, width: 11, height: 2.2, borderRadius: 2 },
+  lsMenuPanel: { position: 'absolute', borderWidth: 1, borderRadius: 18, paddingHorizontal: 16, paddingTop: 14, zIndex: 50,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.22, shadowRadius: 28, elevation: 16 },
+  lsMenuTitle: { fontFamily: 'Outfit_700Bold', fontSize: 17, paddingBottom: 6 },
 
   // Round bar (compact)
   roundBar: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, marginTop: 8,
+    borderWidth: 1, borderRadius: 12, paddingHorizontal: 3, paddingVertical: 3, marginTop: 8,
+    minHeight: 42, // taller, like landscape — fits the stacked Round + Double Points line
   },
   wildChip: {
     alignItems: 'center', justifyContent: 'center',
@@ -1141,7 +2140,7 @@ const styles = StyleSheet.create({
   },
   wildLabel: { fontFamily: 'Outfit_700Bold', fontSize: 8, letterSpacing: 1.4, textTransform: 'uppercase' },
   wildRank: { fontFamily: 'Outfit_900Black', fontSize: 22, lineHeight: 24, marginTop: 1 },
-  wildChipLs: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 5, borderWidth: 2, borderRadius: 9, backgroundColor: alpha(ACCENT, 8) },
+  wildChipLs: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6, borderWidth: 2, borderRadius: 9, backgroundColor: alpha(ACCENT, 8) },
   wildLabelLs: { fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase' },
   wildRankLs: { fontFamily: 'Outfit_900Black', fontSize: 18, lineHeight: 20 },
   roundMeta: { flex: 1, alignItems: 'center', justifyContent: 'center' },
@@ -1161,8 +2160,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1,
     textTransform: 'uppercase', marginTop: 1,
   },
-  // Double/Triple points notice row, centered between header and round box.
-  bonusRow: { alignItems: 'center', justifyContent: 'center', paddingTop: 2, paddingBottom: 4 },
   headerBonus: {
     fontFamily: 'Outfit_700Bold', fontSize: 12, letterSpacing: 1.4,
     textTransform: 'uppercase',
@@ -1175,7 +2172,7 @@ const styles = StyleSheet.create({
   scoreBtnText: { fontFamily: 'Outfit_700Bold', fontSize: 12, letterSpacing: 0.5, textTransform: 'uppercase' },
 
   // Opponents
-  oppRow: { flexDirection: 'row', gap: 8, zIndex: 11 },
+  oppRow: { flexDirection: 'row', gap: 26, justifyContent: 'center', zIndex: 11 },
   oppRowLs: { justifyContent: 'center', gap: 10 },
   oppPanelLs: { flex: 0, width: OPP_CARD_W, height: OPP_CARD_H, paddingVertical: 3, paddingHorizontal: 5, gap: 2, borderRadius: 9, justifyContent: 'space-between' },
   oppNameLs: { fontSize: 11 },
@@ -1208,7 +2205,7 @@ const styles = StyleSheet.create({
   lsActionSlot: { alignItems: 'center', justifyContent: 'center', transform: [{ translateY: ACTION_LIFT }] },
   slotLs: { padding: 6, gap: 3, width: 76, borderRadius: 10 },
   oppPanel: {
-    flex: 1, borderWidth: 2, borderRadius: 12,
+    flex: 1, maxWidth: 148, borderWidth: 2, borderRadius: 12,
     paddingVertical: 8, paddingHorizontal: 6, alignItems: 'center', gap: 6,
   },
   oppName: { fontFamily: 'Outfit_700Bold', fontSize: 13 },
@@ -1216,36 +2213,23 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch', marginTop: -8, marginHorizontal: -6, paddingVertical: 4,
     borderTopLeftRadius: 10, borderTopRightRadius: 10, alignItems: 'center',
   },
-  oppMid: { height: 26, alignItems: 'center', justifyContent: 'center', overflow: 'visible' },
-  oppStatus: { fontFamily: 'Outfit_700Bold', fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' },
   oppDiscard: {
     width: '100%', minHeight: 70, borderWidth: 1, borderRadius: 8,
     alignItems: 'center', justifyContent: 'center', padding: 4,
   },
   oppDash: { fontFamily: 'Outfit_600SemiBold', fontSize: 16 },
 
-  // Dealer "D" chip: black-fill circle, crimson D. Marks the current dealer.
-  dealerBadge: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  dealerBadgeText: { fontFamily: 'Outfit_900Black', fontSize: 13, lineHeight: 15 },
+  // Dealer "D" badge positions (the badge itself is a drawn SVG — see DealerBadge).
   dealerBadgeOpp: { position: 'absolute', top: -8, right: -8, zIndex: 6 }, // overlaps panel corner
-  dealerBadgeMsg: { position: 'absolute', top: -11, right: 10 }, // upper-right of the message bubble
 
   // Laid-down melds (shown above the hand after a slide).
   meldGroup: { flexDirection: 'row', borderWidth: 1, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 6, alignItems: 'center' },
-  laidTray: { alignSelf: 'stretch', flex: 1, flexDirection: 'row', alignItems: 'center' },
-  laidScroll: { alignItems: 'center', gap: 8, paddingRight: 6 },
-  laidRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, overflow: 'hidden' },
-  laidMeta: { marginLeft: 8, alignItems: 'flex-end', justifyContent: 'center' },
-  laidOk: { fontFamily: 'Outfit_700Bold', fontSize: 12, letterSpacing: 0.04 * 12 },
-  laidHint: { fontFamily: 'Outfit_400Regular', fontSize: 11, marginTop: 1 },
-  slidMelds: { alignItems: 'center', justifyContent: 'center', gap: 6 },
-  slidCaption: { fontFamily: 'Outfit_700Bold', fontSize: 14, letterSpacing: 0.04 * 14 },
   slidScroll: { alignItems: 'center', justifyContent: 'center', flexGrow: 1, gap: 10, paddingHorizontal: 4 },
 
-  // Table row + center play area (stock + discard). Frame removed.
-  tableRow: { flexDirection: 'row', alignItems: 'center', zIndex: 10 },
-  sideCol: { width: SIDE_SEAT_W, justifyContent: 'center' },
-  tableCenter: { flex: 1, justifyContent: 'center' },
+  // Center play area (portrait): message box, stock+discard and action button
+  // stacked vertically and centered. PT_GAP sets the breathing room between them.
+  ptMid: { alignItems: 'center', gap: PT_GAP, zIndex: 10 },
+  ptMsgBox: { minHeight: 0, paddingVertical: 8, paddingHorizontal: 10 },
   feltRow: { flexDirection: 'row', justifyContent: 'center', gap: 18 },
   slot: { borderWidth: 1, borderRadius: 12, padding: 10, alignItems: 'center', gap: 6, minWidth: 96 },
   emptySlot: { borderWidth: 1, borderStyle: 'dashed', borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
@@ -1258,10 +2242,18 @@ const styles = StyleSheet.create({
   handWrap: { alignItems: 'center', justifyContent: 'center', zIndex: 3 },
   handCards: { flexDirection: 'row', alignItems: 'flex-end', borderWidth: 2.5, borderColor: 'transparent', borderRadius: 16, padding: 6 },
   emptyHand: { fontFamily: 'Outfit_400Regular', fontSize: 13, paddingVertical: 40 },
+  trayRow: { marginHorizontal: 6, marginBottom: 6, borderWidth: 1.5, borderStyle: 'dashed', borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingVertical: 5, paddingHorizontal: 8, zIndex: 2 },
+  // After sliding, the shelf holds the laid melds (display, not a drop target): keep
+  // the same box so nothing shifts, but drop the dashed outline.
+  trayRowLaid: { borderColor: 'transparent', borderStyle: 'solid' },
+  trayRowInner: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
+  trayGroup: { position: 'relative', borderWidth: 2, borderColor: 'transparent', borderRadius: 10 },
+  stackCard: { position: 'absolute', left: 0, top: 0 },
+  trayHint: { fontFamily: 'Outfit_400Regular', fontSize: 11, textAlign: 'center' },
 
-  footer: { justifyContent: 'center', zIndex: 20 },
-  footerSlot: { height: 56, justifyContent: 'center' },
   slideBtn: { borderRadius: 16, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  slideBtnSq: { borderRadius: 16, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  foldActionText: { fontFamily: 'Outfit_700Bold', fontSize: 18, lineHeight: 20, letterSpacing: 0.3, textAlign: 'center', includeFontPadding: false },
   btnText: { fontFamily: 'Outfit_600SemiBold', fontSize: 15, lineHeight: 26, textAlign: 'center', includeFontPadding: false, transform: [{ translateY: BTN_TEXT_NUDGE }] },
 
   // Overlays (results / scores)
