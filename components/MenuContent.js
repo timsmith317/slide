@@ -10,13 +10,14 @@
 // portrait, the narrower panel width in landscape).
 
 import React from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, Alert, TextInput, Switch } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView, Alert, TextInput, Switch, Linking } from 'react-native';
 import { THEME_MODES, DEFAULT_PLAYER_NAMES, alpha } from '../theme/theme';
 import { BACK_ORDER, CARD_BACKS } from '../lib/cardBacks';
 import CardBack from './CardBack';
+import StatsBody from './StatsBody';
 
 const MODE_LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
-const BACK_COLS = 4; // card backs shown this many across (smaller previews)
+const BACK_COLS = 6; // all six card backs in one row (smaller previews)
 const PLAYER_TAG_W = 96; // room for the player label so it never wraps
 
 export default function MenuContent({
@@ -25,8 +26,9 @@ export default function MenuContent({
   onNewGame, onReplayIntro, history, onResetStats, onClose, availW,
 }) {
   const gridGap = 10;
-  // Floor so 4 cells + 3 gaps never exceed availW by a sub-pixel and wrap early.
-  const backW = Math.floor((availW - gridGap * (BACK_COLS - 1)) / BACK_COLS);
+  // Reserve a full gap per column (not cols-1) so flexWrap + gap — which can count a
+  // trailing gap — never bumps the 6th card back onto a second row.
+  const backW = Math.floor((availW - gridGap * BACK_COLS) / BACK_COLS);
   const names = playerNames && playerNames.length === 4 ? playerNames : DEFAULT_PLAYER_NAMES;
   // Name field: comfortably sized, not the full modal width, so the row stays balanced.
   const nameInputW = Math.min(196, Math.max(140, availW - PLAYER_TAG_W));
@@ -68,7 +70,7 @@ export default function MenuContent({
       <Text style={[styles.howItem, { color: theme.ink }]}>•  {children}</Text>
     );
     return (
-      <ScrollView contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false}>
+      <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false}>
         <Text style={[styles.sectionLabel, { color: theme.inkSoft }]}>The goal</Text>
         <P>SLIDE is a rummy game for you and three opponents, played over 12 rounds. The lowest total score wins — so each round you're trying to shed your cards, not hold them.</P>
 
@@ -105,75 +107,13 @@ export default function MenuContent({
   }
 
   if (view === 'stats') {
-    const games = Array.isArray(history) ? history : [];
-    const played = games.length;
-    const humanNow = ((playerNames && playerNames[0]) || DEFAULT_PLAYER_NAMES[0]).trim() || DEFAULT_PLAYER_NAMES[0];
-    // A win for the human = the game's winner matches who the human was that game
-    // (older saves without humanName fall back to the current human name).
-    const youWins = games.filter((g) => (g.humanName ? g.winner === g.humanName : g.winner === humanNow)).length;
-    const losses = played - youWins;
-    const wins = {};
-    games.forEach((g) => { if (g.winner) wins[g.winner] = (wins[g.winner] || 0) + 1; });
-    const tally = Object.keys(wins).map((n) => ({ name: n, wins: wins[n] })).sort((a, b) => b.wins - a.wins);
-    const fmtDate = (ts) => { try { return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch (e) { return ''; } };
-    const confirmReset = () => Alert.alert('Reset stats?', 'This clears your game history and win record. This cannot be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Reset', style: 'destructive', onPress: () => onResetStats && onResetStats() },
-    ]);
     return (
-      <ScrollView contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false}>
-        <View style={[styles.recordCard, { borderColor: theme.line, backgroundColor: theme.card }]}>
-          <Text style={[styles.recordLabel, { color: theme.inkSoft }]}>YOUR RECORD</Text>
-          <Text style={[styles.recordValue, { color: theme.ink }]}>
-            {youWins}<Text style={{ color: theme.inkSoft }}> / </Text>{losses}
-          </Text>
-          <Text style={[styles.recordSub, { color: theme.inkSoft }]}>
-            {youWins} {youWins === 1 ? 'win' : 'wins'} · {losses} {losses === 1 ? 'loss' : 'losses'} · {played} played
-          </Text>
-        </View>
-
-        {tally.length ? (
-          <View style={styles.statsTally}>
-            {tally.map((t, i) => (
-              <Text key={i} numberOfLines={1} style={[styles.statChip, { color: theme.ink, borderColor: theme.line }]}>
-                {t.name} · {t.wins}{t.wins === 1 ? ' win' : ' wins'}
-              </Text>
-            ))}
-          </View>
-        ) : null}
-
-        <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 20 }]}>Recent games</Text>
-        {played === 0 ? (
-          <Text style={[styles.statsEmpty, { color: theme.inkSoft }]}>No finished games yet.</Text>
-        ) : games.map((g, gi) => (
-          <View key={gi} style={[styles.historyGame, { borderColor: theme.line }]}>
-            <View style={styles.historyHead}>
-              <Text style={[styles.historyDate, { color: theme.inkSoft }]}>{fmtDate(g.date)}</Text>
-              <Text numberOfLines={1} style={[styles.historyWinner, { color: theme.ink }]}>★ {g.winner}</Text>
-            </View>
-            <View style={styles.historyScores}>
-              {(g.players || []).map((p, pi) => (
-                <Text key={pi} style={[styles.historyScore, { color: pi === 0 ? theme.ink : theme.inkSoft }]}>
-                  {p.name} {p.total}
-                </Text>
-              ))}
-            </View>
-          </View>
-        ))}
-
-        <Pressable
-          onPress={confirmReset}
-          disabled={played === 0}
-          style={[styles.resetBtn, { borderColor: theme.cardRed, opacity: played === 0 ? 0.4 : 1 }]}
-        >
-          <Text style={[styles.resetBtnText, { color: theme.cardRed }]}>Reset stats</Text>
-        </Pressable>
-      </ScrollView>
+      <StatsBody theme={theme} history={history} playerNames={playerNames} onResetStats={onResetStats} />
     );
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+    <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {/* Appearance */}
       <Text style={[styles.sectionLabel, { color: theme.inkSoft }]}>Appearance</Text>
       <View style={[styles.segment, { borderColor: theme.line, backgroundColor: theme.card }]}>
@@ -242,10 +182,19 @@ export default function MenuContent({
       <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 22 }]}>About</Text>
       <Pressable
         onPress={() => { onClose && onClose(); if (onReplayIntro) setTimeout(onReplayIntro, 400); }}
-        style={({ pressed }) => [styles.aboutBtn, { borderColor: theme.line, backgroundColor: pressed ? theme.card : 'transparent' }]}
+        style={({ pressed }) => [styles.aboutLink, pressed && { opacity: 0.6 }]}
       >
-        <Text style={[styles.aboutBtnText, { color: theme.ink }]}>Replay intro animation</Text>
-        <Text style={[styles.aboutBtnChevron, { color: theme.inkSoft }]}>›</Text>
+        <Text style={[styles.aboutLinkText, { color: theme.ink }]}>Replay intro animation <Text style={{ color: theme.inkSoft }}>›</Text></Text>
+      </Pressable>
+
+      {/* Attribution — Vecteezy Free License: credit the artist + Vecteezy.com, link where possible. */}
+      <Pressable
+        onPress={() => Linking.openURL('https://www.vecteezy.com/vector-art/2651827-jester-traditional-hat-isolated-icon').catch(() => {})}
+        style={styles.creditRow}
+      >
+        <Text style={[styles.creditText, { color: theme.inkSoft }]}>
+          Jester hat by Andres Ramos on <Text style={{ color: theme.accent }}>Vecteezy.com</Text>
+        </Text>
       </Pressable>
     </ScrollView>
   );
@@ -280,23 +229,6 @@ const styles = StyleSheet.create({
   howText: { fontFamily: 'Outfit_400Regular', fontSize: 14, lineHeight: 21, marginTop: 7 },
   howItem: { fontFamily: 'Outfit_400Regular', fontSize: 14, lineHeight: 21, marginTop: 5, paddingLeft: 2 },
 
-  // Stats
-  recordCard: { borderWidth: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
-  recordLabel: { fontFamily: 'Outfit_600SemiBold', fontSize: 11, letterSpacing: 1.5 },
-  recordValue: { fontFamily: 'Outfit_700Bold', fontSize: 40, marginTop: 2 },
-  recordSub: { fontFamily: 'Outfit_500Medium', fontSize: 12, marginTop: 2 },
-  statsTally: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  statChip: { fontFamily: 'Outfit_600SemiBold', fontSize: 12, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  statsEmpty: { fontFamily: 'Outfit_500Medium', fontSize: 14, textAlign: 'center', paddingVertical: 18 },
-  historyGame: { borderTopWidth: 1, paddingVertical: 10 },
-  historyHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  historyDate: { fontFamily: 'Outfit_400Regular', fontSize: 12 },
-  historyWinner: { fontFamily: 'Outfit_700Bold', fontSize: 14, maxWidth: 180 },
-  historyScores: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  historyScore: { fontFamily: 'Outfit_600SemiBold', fontSize: 13 },
-  resetBtn: { marginTop: 22, borderWidth: 1, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
-  resetBtnText: { fontFamily: 'Outfit_700Bold', fontSize: 15 },
-
   // Players
   playerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   playerTag: { fontFamily: 'Outfit_600SemiBold', fontSize: 13 },
@@ -306,10 +238,8 @@ const styles = StyleSheet.create({
   toggleSub: { fontFamily: 'Outfit_400Regular', fontSize: 12, marginTop: 2 },
   hint: { fontFamily: 'Outfit_400Regular', fontSize: 12, marginTop: 8, fontStyle: 'italic' },
 
-  aboutBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingVertical: 14, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1,
-  },
-  aboutBtnText: { fontFamily: 'Outfit_500Medium', fontSize: 16 },
-  aboutBtnChevron: { fontFamily: 'Outfit_500Medium', fontSize: 16 },
+  aboutLink: { paddingVertical: 8 },
+  aboutLinkText: { fontFamily: 'Outfit_500Medium', fontSize: 16 },
+  creditRow: { marginTop: 12, paddingVertical: 2 },
+  creditText: { fontFamily: 'Outfit_400Regular', fontSize: 12 },
 });
