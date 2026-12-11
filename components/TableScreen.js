@@ -574,7 +574,7 @@ function ScoresOverlay({ state, theme, onClose, onHistory, shift = 0, shiftY = 0
           </View>
           <View style={styles.btnRow}>
             <Pressable onPress={onHistory} style={[styles.resultBtnHalf, { borderWidth: 1, borderColor: theme.line }]}>
-              <Text style={[styles.resultBtnText, { color: theme.ink }]}>History</Text>
+              <Text style={[styles.resultBtnText, { color: theme.ink }]}>Stats</Text>
             </Pressable>
             <Pressable onPress={onClose} style={[styles.resultBtnHalf, { backgroundColor: theme.ink }]}>
               <Text style={[styles.resultBtnText, { color: theme.paper }]}>Done</Text>
@@ -664,56 +664,6 @@ function ConfirmDiscardOverlay({ theme, onLayDownFirst, onDiscardAnyway, shift =
           </View>
         </Pressable>
       </Pressable>
-    </Modal>
-  );
-}
-
-// Recent finished games (last 10, most recent first).
-function HistoryOverlay({ history, theme, onClose, shift = 0, shiftY = 0, folded = false, foldMaxW = 0, foldMaxH = 0 }) {
-  const fmt = (ts) => {
-    try {
-      const d = new Date(ts);
-      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) +
-        ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-    } catch (e) { return ''; }
-  };
-  return (
-    <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.overlay, { backgroundColor: theme.overlay }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.resultCard, folded && { maxWidth: foldMaxW, maxHeight: foldMaxH }, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
-          <Text style={[styles.resultTitle, { color: theme.ink }]}>Recent games</Text>
-          <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
-            {history.length ? `Last ${history.length} finished — low score wins` : 'Low score wins'}
-          </Text>
-          {history.length === 0 ? (
-            <Text style={[styles.historyEmpty, { color: theme.inkSoft }]}>
-              No finished games yet.
-            </Text>
-          ) : (
-            <ScrollView style={folded ? { maxHeight: Math.max(120, foldMaxH - 170), marginTop: 4 } : styles.historyScroll} contentContainerStyle={{ paddingBottom: 4 }}>
-              {history.map((g, gi) => (
-                <View key={gi} style={[styles.historyGame, { borderColor: theme.line }]}>
-                  <View style={styles.historyHead}>
-                    <Text style={[styles.historyDate, { color: theme.inkSoft }]}>{fmt(g.date)}</Text>
-                    <Text style={[styles.historyWinner, { color: theme.ink }]} numberOfLines={1}>★ {g.winner}</Text>
-                  </View>
-                  <View style={styles.historyScores}>
-                    {(g.players || []).map((p, pi) => (
-                      <Text key={pi} style={[styles.historyScore, { color: pi === 0 ? theme.ink : theme.inkSoft }]}>
-                        {p.name} {p.total}
-                      </Text>
-                    ))}
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
-          )}
-          <Pressable onPress={onClose} style={[styles.resultBtn, { backgroundColor: theme.ink }]}>
-            <Text style={[styles.resultBtnText, { color: theme.paper }]}>Done</Text>
-          </Pressable>
-        </View>
-      </View>
     </Modal>
   );
 }
@@ -937,9 +887,10 @@ export default function TableScreen({ onReplayIntro }) {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState('menu'); // landscape panel sub-view: 'menu' | 'settings'
-  useEffect(() => { if (menuOpen) setMenuView('menu'); }, [menuOpen]);
+  // Reset the panel to the top-level menu when it closes, so the next open starts
+  // at 'menu' — unless a caller (e.g. SCORE → Stats) opened it straight to a view.
+  useEffect(() => { if (!menuOpen) setMenuView('menu'); }, [menuOpen]);
   const [showScores, setShowScores] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
   const [showRounds, setShowRounds] = useState(false);
   const [chipSize, setChipSize] = useState(null); // measured WILD box, copied to SCORE
   const [selected, setSelected] = useState([]);   // card ids selected for laying down
@@ -2046,15 +1997,19 @@ export default function TableScreen({ onReplayIntro }) {
             top: frameH * LS_PANEL_MV, bottom: frameH * LS_PANEL_MV,
             backgroundColor: theme.paper, borderColor: theme.line,
           }]}>
-            <Text style={[styles.lsMenuTitle, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : 'Menu'}</Text>
-            <MenuContent
-              view={menuView} setView={setMenuView} theme={theme}
-              mode={mode} setMode={setMode} cardBack={cardBack} setCardBack={setCardBack}
-              playerNames={playerNames} setPlayerNames={setPlayerNames}
-              randomizeOrder={randomizeOrder} setRandomizeOrder={setRandomizeOrder}
-              onNewGame={startNewGame} onReplayIntro={onReplayIntro}
-              onClose={() => setMenuOpen(false)} availW={lsPanelInnerW}
-            />
+            <Text style={[styles.lsMenuTitle, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : menuView === 'stats' ? 'Stats' : 'Menu'}</Text>
+            {/* flex wrapper bounds the body to the panel height so long views (Stats, Settings) scroll instead of spilling */}
+            <View style={{ flex: 1, minHeight: 0 }}>
+              <MenuContent
+                view={menuView} setView={setMenuView} theme={theme}
+                mode={mode} setMode={setMode} cardBack={cardBack} setCardBack={setCardBack}
+                playerNames={playerNames} setPlayerNames={setPlayerNames}
+                randomizeOrder={randomizeOrder} setRandomizeOrder={setRandomizeOrder}
+                onNewGame={startNewGame} onReplayIntro={onReplayIntro}
+                history={game.history} onResetStats={game.resetStats}
+                onClose={() => setMenuOpen(false)} availW={lsPanelInnerW}
+              />
+            </View>
           </View>
           {/* X (close) stacked below the hamburger; ‹ back appears above it in Settings. */}
           <Pressable
@@ -2063,7 +2018,7 @@ export default function TableScreen({ onReplayIntro }) {
           >
             <CloseGlyph color={theme.ink} />
           </Pressable>
-          {menuView === 'settings' ? (
+          {menuView !== 'menu' ? (
             <Pressable
               onPress={() => setMenuView('menu')} hitSlop={10}
               style={[styles.menuBtn, { position: 'absolute', top: lsHamTop + lsStripStep * 2, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
@@ -2092,12 +2047,8 @@ export default function TableScreen({ onReplayIntro }) {
           shift={lsCenterShift}
           shiftY={foldOverlayShiftY}
           onClose={() => setShowScores(false)}
-          onHistory={() => { setShowScores(false); setShowHistory(true); }}
+          onHistory={() => { setShowScores(false); setMenuView('stats'); setMenuOpen(true); }}
         />
-      ) : null}
-
-      {showHistory ? (
-        <HistoryOverlay history={game.history} theme={theme} shift={lsCenterShift} shiftY={foldOverlayShiftY} folded={folded} foldMaxW={foldOverlayMaxW} foldMaxH={foldOverlayMaxH} onClose={() => setShowHistory(false)} />
       ) : null}
 
       {showRounds ? (
@@ -2115,7 +2066,7 @@ export default function TableScreen({ onReplayIntro }) {
       ) : null}
 
       {/* Portrait / folded: the bottom-sheet menu. Landscape uses the in-tree panel above. */}
-      <MenuOverlay visible={menuOpen && !isLandscape} onClose={() => setMenuOpen(false)} onNewGame={startNewGame} onReplayIntro={onReplayIntro} />
+      <MenuOverlay visible={menuOpen && !isLandscape} onClose={() => setMenuOpen(false)} onNewGame={startNewGame} onReplayIntro={onReplayIntro} history={game.history} onResetStats={game.resetStats} />
     </View>
   );
 }
@@ -2155,7 +2106,7 @@ const styles = StyleSheet.create({
   glyphBox: { width: 20, height: 18, alignItems: 'center', justifyContent: 'center' },
   glyphBar: { position: 'absolute', width: 18, height: 2.2, borderRadius: 2 },
   chevBar: { position: 'absolute', left: 4, width: 11, height: 2.2, borderRadius: 2 },
-  lsMenuPanel: { position: 'absolute', borderWidth: 1, borderRadius: 18, paddingHorizontal: 16, paddingTop: 14, zIndex: 50,
+  lsMenuPanel: { position: 'absolute', borderWidth: 1, borderRadius: 18, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, zIndex: 50,
     shadowColor: '#000', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.22, shadowRadius: 28, elevation: 16 },
   lsMenuTitle: { fontFamily: 'Outfit_700Bold', fontSize: 17, paddingBottom: 6 },
 
@@ -2313,14 +2264,6 @@ const styles = StyleSheet.create({
   resultHint: { fontFamily: 'Outfit_400Regular', fontSize: 12, textAlign: 'center', marginTop: 18 },
   btnRow: { flexDirection: 'row', gap: 10, marginTop: 20 },
   resultBtnHalf: { flex: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
-  historyScroll: { maxHeight: 320, marginTop: 4 },
-  historyGame: { borderTopWidth: 1, paddingVertical: 10 },
-  historyHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  historyDate: { fontFamily: 'Outfit_400Regular', fontSize: 12 },
-  historyWinner: { fontFamily: 'Outfit_700Bold', fontSize: 14, maxWidth: 180 },
-  historyScores: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  historyScore: { fontFamily: 'Outfit_600SemiBold', fontSize: 13 },
-  historyEmpty: { fontFamily: 'Outfit_600SemiBold', fontSize: 15, lineHeight: 22, textAlign: 'center', paddingVertical: 24 },
   roundsScroll: { maxHeight: 300, marginTop: 6 },
   roundRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, paddingHorizontal: 8, borderRadius: 10, marginBottom: 4 },
   roundIdx: { fontFamily: 'Outfit_700Bold', fontSize: 15, width: 24, textAlign: 'center' },

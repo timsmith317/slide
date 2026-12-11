@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/theme';
 import MenuContent from './MenuContent';
 
-export default function MenuOverlay({ visible, onClose, onNewGame, onReplayIntro }) {
+export default function MenuOverlay({ visible, onClose, onNewGame, onReplayIntro, history, onResetStats }) {
   const { theme, mode, setMode, cardBack, setCardBack, playerNames, setPlayerNames, randomizeOrder, setRandomizeOrder } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -30,14 +30,14 @@ export default function MenuOverlay({ visible, onClose, onNewGame, onReplayIntro
       <View style={[styles.sheet, { backgroundColor: theme.paper, paddingBottom: insets.bottom + 16, borderColor: theme.line }]}>
         {/* Header */}
         <View style={styles.header}>
-          {view === 'settings' ? (
+          {view !== 'menu' ? (
             <Pressable hitSlop={10} onPress={() => setView('menu')} style={styles.headerBtn}>
               <Text style={[styles.headerBtnText, { color: theme.inkSoft }]}>‹ Menu</Text>
             </Pressable>
           ) : (
             <View style={styles.headerBtn} />
           )}
-          <Text style={[styles.title, { color: theme.ink }]}>{view === 'settings' ? 'Settings' : 'Menu'}</Text>
+          <Text style={[styles.title, { color: theme.ink }]}>{view === 'settings' ? 'Settings' : view === 'stats' ? 'Stats' : 'Menu'}</Text>
           <Pressable hitSlop={10} onPress={onClose} style={[styles.headerBtn, styles.headerBtnRight]}>
             <Text style={[styles.headerBtnText, { color: theme.inkSoft }]}>Done</Text>
           </Pressable>
@@ -57,6 +57,8 @@ export default function MenuOverlay({ visible, onClose, onNewGame, onReplayIntro
           setRandomizeOrder={setRandomizeOrder}
           onNewGame={onNewGame}
           onReplayIntro={onReplayIntro}
+          history={history}
+          onResetStats={onResetStats}
           onClose={onClose}
           availW={width - sheetPad * 2}
         />

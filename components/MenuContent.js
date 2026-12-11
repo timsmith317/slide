@@ -22,7 +22,7 @@ const PLAYER_TAG_W = 96; // room for the player label so it never wraps
 export default function MenuContent({
   view, setView, theme, mode, setMode, cardBack, setCardBack,
   playerNames, setPlayerNames, randomizeOrder, setRandomizeOrder,
-  onNewGame, onReplayIntro, onClose, availW,
+  onNewGame, onReplayIntro, history, onResetStats, onClose, availW,
 }) {
   const gridGap = 10;
   // Floor so 4 cells + 3 gaps never exceed availW by a sub-pixel and wrap early.
@@ -43,7 +43,7 @@ export default function MenuContent({
       },
       { key: 'settings', label: 'Settings', live: true, action: () => setView('settings') },
       { key: 'how', label: 'How to Play', live: false, action: null },
-      { key: 'stats', label: 'Stats', live: false, action: null },
+      { key: 'stats', label: 'Stats', live: Array.isArray(history), action: () => setView('stats') },
     ];
     return (
       <View style={styles.menuList}>
@@ -54,6 +54,74 @@ export default function MenuContent({
           </Pressable>
         ))}
       </View>
+    );
+  }
+
+  if (view === 'stats') {
+    const games = Array.isArray(history) ? history : [];
+    const played = games.length;
+    const humanNow = ((playerNames && playerNames[0]) || DEFAULT_PLAYER_NAMES[0]).trim() || DEFAULT_PLAYER_NAMES[0];
+    // A win for the human = the game's winner matches who the human was that game
+    // (older saves without humanName fall back to the current human name).
+    const youWins = games.filter((g) => (g.humanName ? g.winner === g.humanName : g.winner === humanNow)).length;
+    const losses = played - youWins;
+    const wins = {};
+    games.forEach((g) => { if (g.winner) wins[g.winner] = (wins[g.winner] || 0) + 1; });
+    const tally = Object.keys(wins).map((n) => ({ name: n, wins: wins[n] })).sort((a, b) => b.wins - a.wins);
+    const fmtDate = (ts) => { try { return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch (e) { return ''; } };
+    const confirmReset = () => Alert.alert('Reset stats?', 'This clears your game history and win record. This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Reset', style: 'destructive', onPress: () => onResetStats && onResetStats() },
+    ]);
+    return (
+      <ScrollView contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false}>
+        <View style={[styles.recordCard, { borderColor: theme.line, backgroundColor: theme.card }]}>
+          <Text style={[styles.recordLabel, { color: theme.inkSoft }]}>YOUR RECORD</Text>
+          <Text style={[styles.recordValue, { color: theme.ink }]}>
+            {youWins}<Text style={{ color: theme.inkSoft }}> / </Text>{losses}
+          </Text>
+          <Text style={[styles.recordSub, { color: theme.inkSoft }]}>
+            {youWins} {youWins === 1 ? 'win' : 'wins'} · {losses} {losses === 1 ? 'loss' : 'losses'} · {played} played
+          </Text>
+        </View>
+
+        {tally.length ? (
+          <View style={styles.statsTally}>
+            {tally.map((t, i) => (
+              <Text key={i} numberOfLines={1} style={[styles.statChip, { color: theme.ink, borderColor: theme.line }]}>
+                {t.name} · {t.wins}{t.wins === 1 ? ' win' : ' wins'}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
+        <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 20 }]}>Recent games</Text>
+        {played === 0 ? (
+          <Text style={[styles.statsEmpty, { color: theme.inkSoft }]}>No finished games yet.</Text>
+        ) : games.map((g, gi) => (
+          <View key={gi} style={[styles.historyGame, { borderColor: theme.line }]}>
+            <View style={styles.historyHead}>
+              <Text style={[styles.historyDate, { color: theme.inkSoft }]}>{fmtDate(g.date)}</Text>
+              <Text numberOfLines={1} style={[styles.historyWinner, { color: theme.ink }]}>★ {g.winner}</Text>
+            </View>
+            <View style={styles.historyScores}>
+              {(g.players || []).map((p, pi) => (
+                <Text key={pi} style={[styles.historyScore, { color: pi === 0 ? theme.ink : theme.inkSoft }]}>
+                  {p.name} {p.total}
+                </Text>
+              ))}
+            </View>
+          </View>
+        ))}
+
+        <Pressable
+          onPress={confirmReset}
+          disabled={played === 0}
+          style={[styles.resetBtn, { borderColor: theme.cardRed, opacity: played === 0 ? 0.4 : 1 }]}
+        >
+          <Text style={[styles.resetBtnText, { color: theme.cardRed }]}>Reset stats</Text>
+        </Pressable>
+      </ScrollView>
     );
   }
 
@@ -160,6 +228,23 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   backCell: { alignItems: 'center', paddingVertical: 7, borderRadius: 11, borderWidth: 2, gap: 5 },
   backName: { fontFamily: 'Outfit_500Medium', fontSize: 10 },
+
+  // Stats
+  recordCard: { borderWidth: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
+  recordLabel: { fontFamily: 'Outfit_600SemiBold', fontSize: 11, letterSpacing: 1.5 },
+  recordValue: { fontFamily: 'Outfit_700Bold', fontSize: 40, marginTop: 2 },
+  recordSub: { fontFamily: 'Outfit_500Medium', fontSize: 12, marginTop: 2 },
+  statsTally: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+  statChip: { fontFamily: 'Outfit_600SemiBold', fontSize: 12, borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  statsEmpty: { fontFamily: 'Outfit_500Medium', fontSize: 14, textAlign: 'center', paddingVertical: 18 },
+  historyGame: { borderTopWidth: 1, paddingVertical: 10 },
+  historyHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  historyDate: { fontFamily: 'Outfit_400Regular', fontSize: 12 },
+  historyWinner: { fontFamily: 'Outfit_700Bold', fontSize: 14, maxWidth: 180 },
+  historyScores: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  historyScore: { fontFamily: 'Outfit_600SemiBold', fontSize: 13 },
+  resetBtn: { marginTop: 22, borderWidth: 1, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  resetBtnText: { fontFamily: 'Outfit_700Bold', fontSize: 15 },
 
   // Players
   playerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
