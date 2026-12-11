@@ -95,6 +95,11 @@ export default function MenuContent({
         <LI>Ace — 15</LI>
         <LI>Joker — 20</LI>
         <P>Rounds 10 and 11 count double, and round 12 counts triple, so the late rounds carry the most weight. After all 12 rounds, the lowest total wins.</P>
+
+        <H>Play at home with friends</H>
+        <P>Slide uses a special deck, but it's easy to build. A Slide deck is a double deck — two full 52-card decks shuffled together — plus eight jokers, for 112 cards in all.</P>
+        <P>A standard deck comes with only two jokers, so you'll want four decks: shuffle two of them together for the main deck, then add the jokers from the other two. That brings you to eight jokers — four from the main pair, four from the extras — and you can set the leftover cards aside.</P>
+        <P>Pick decks with matching backs so no card gives itself away, and keep the finished deck together for your next Slide night. Everything above plays exactly the same.</P>
       </ScrollView>
     );
   }
