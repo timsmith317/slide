@@ -34,6 +34,7 @@ import Hand from './Hand';
 import DraggableDiscard from './DraggableDiscard';
 import MenuOverlay from './MenuOverlay';
 import MenuContent from './MenuContent';
+import { CloseGlyph, BackGlyph } from './MenuGlyphs';
 
 // --- Top-bar tuning knobs (tweak a value + reload) ---
 const ROUND_NUDGE = -5; // vertical nudge for ROUND label, px. Negative = up.
@@ -124,10 +125,21 @@ const LS_MENU_TOP = 0.0575;     // HUD band vertical CENTER (backing card y0.013
                                 // hamburger is centered on this so it sits in line with the HUD row.
 const LS_MENU_BTN_H = 36;       // menuBtn height (burger 14 + paddingV 10×2 + border) for centering
 const LS_MENU_STRIP_GAP = 10;   // vertical gap between the stacked control-strip buttons
+// Inner open screen only: points to drop the hamburger (and the ✕/‹ strip under it)
+// below the top edge so it clears the system wifi/clock cluster. iOS doesn't expose
+// the wifi glyph's Y, so this is the one number to tune from a screenshot / on-device.
+const LS_INNER_HAM_TOP = 129;
+// Inner open screen only: points to drop the menu PANEL's top edge (bottom stays put,
+// so the panel just gets shorter up top). Cover-screen panel is unaffected.
+const LS_INNER_PANEL_TOP_DROP = 20;
 // Landscape menu PANEL — symmetric margins from the mockup: the panel is centered in the content
 // area (frame minus the control strip), with equal left/right and equal top/bottom gaps.
 const LS_PANEL_MH = 0.06;       // even L/R margin, fraction of content (frame) width
 const LS_PANEL_MV = 0.10;       // even T/B margin, fraction of frame height
+// Rotation with the reserved strip on the LEFT: the menu panel's top-right crowds
+// the X button, so nudge the whole panel left and down (fractions of frame W/H).
+const LS_PANEL_BDX = 0.07;
+const LS_PANEL_BDY = 0.055;
 
 // The largest hand any round produces: the biggest deal (+1 for the drawn card
 // held before discarding). The landscape hand is sized for this worst case so the
@@ -338,25 +350,6 @@ function Hamburger({ color }) {
   );
 }
 
-// Control-strip glyphs, built from bars like the hamburger so they stay crisp and
-// match its weight. X = close/cancel; ‹ chevron = back (per Apple's Duo vertical bar).
-function CloseGlyph({ color }) {
-  return (
-    <View style={styles.glyphBox}>
-      <View style={[styles.glyphBar, { backgroundColor: color, transform: [{ rotate: '45deg' }] }]} />
-      <View style={[styles.glyphBar, { backgroundColor: color, transform: [{ rotate: '-45deg' }] }]} />
-    </View>
-  );
-}
-function BackGlyph({ color }) {
-  return (
-    <View style={styles.glyphBox}>
-      <View style={[styles.chevBar, { backgroundColor: color, top: 4, transform: [{ rotate: '-45deg' }] }]} />
-      <View style={[styles.chevBar, { backgroundColor: color, bottom: 4, transform: [{ rotate: '45deg' }] }]} />
-    </View>
-  );
-}
-
 function WildChip({ rank, theme, onLayout, compact, labelFont, rankFont, height }) {
   if (compact) {
     return (
@@ -552,17 +545,20 @@ function ResultOverlay({ state, theme, onDismiss, shift = 0, shiftY = 0 }) {
 }
 
 // Tap-the-SCORE standings, available any time.
-function ScoresOverlay({ state, theme, onClose, onHistory, shift = 0, shiftY = 0 }) {
+function ScoresOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0, cardW = 0, fixed = false }) {
   const standings = G.standings(state);
+  // Fixed identical size on the short landscape screen; content-sized (capped) in
+  // the tall orientations so a 4-row card doesn't balloon into empty space.
+  const sizeStyle = maxH ? (fixed ? { height: maxH } : { maxHeight: maxH }) : null;
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <Pressable style={[styles.overlay, { backgroundColor: theme.overlay }]} onPress={onClose}>
-        <Pressable style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
+        <Pressable style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, sizeStyle, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
           <Text style={[styles.resultTitle, { color: theme.ink }]}>Scores</Text>
           <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
             Through round {state.round} of 12 — low score wins
           </Text>
-          <View style={styles.resultRows}>
+          <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 2 }} showsVerticalScrollIndicator={false}>
             {standings.map((s, i) => (
               <View key={i} style={[styles.resultRow, { borderColor: theme.line }]}>
                 <Text style={[styles.resultName, { color: theme.ink }]} numberOfLines={1}>
@@ -571,15 +567,7 @@ function ScoresOverlay({ state, theme, onClose, onHistory, shift = 0, shiftY = 0
                 <Text style={[styles.resultTotal, { color: theme.ink }]}>{s.total}</Text>
               </View>
             ))}
-          </View>
-          <View style={styles.btnRow}>
-            <Pressable onPress={onHistory} style={[styles.resultBtnHalf, { borderWidth: 1, borderColor: theme.line }]}>
-              <Text style={[styles.resultBtnText, { color: theme.ink }]}>Stats</Text>
-            </Pressable>
-            <Pressable onPress={onClose} style={[styles.resultBtnHalf, { backgroundColor: theme.ink }]}>
-              <Text style={[styles.resultBtnText, { color: theme.paper }]}>Done</Text>
-            </Pressable>
-          </View>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
@@ -589,18 +577,21 @@ function ScoresOverlay({ state, theme, onClose, onHistory, shift = 0, shiftY = 0
 // The full 12-round schedule of wilds, deal sizes, and multipliers. Reachable
 // any time by tapping the WILD chip. Finished rounds are dimmed; the current
 // round is highlighted.
-function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0 }) {
+function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0, cardW = 0, fixed = false }) {
   const cur = state.round;
+  // Fixed identical size on the short landscape screen; content-sized (capped) in
+  // the tall orientations so the schedule shows without a forced-tall card.
+  const sizeStyle = maxH ? (fixed ? { height: maxH } : { maxHeight: maxH }) : null;
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <View style={[styles.overlay, { backgroundColor: theme.overlay }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
-          <Text style={[styles.resultTitle, { color: theme.ink }]}>Rounds &amp; Wilds</Text>
-          <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
-            The wild rank changes every round · jokers are always wild
-          </Text>
-          <ScrollView style={styles.roundsScroll} contentContainerStyle={{ paddingBottom: 4 }}>
+        <View style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, sizeStyle, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
+          <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 4 }} showsVerticalScrollIndicator={false}>
+            <Text style={[styles.resultTitle, { color: theme.ink }]}>Rounds &amp; Wilds</Text>
+            <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
+              The wild rank changes every round · jokers are always wild
+            </Text>
             {ROUNDS.map((rd) => {
               const done = rd.round < cur;
               const isCurrent = rd.round === cur;
@@ -632,9 +623,6 @@ function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0 }) {
               );
             })}
           </ScrollView>
-          <Pressable onPress={onClose} style={[styles.resultBtn, { backgroundColor: theme.ink }]}>
-            <Text style={[styles.resultBtnText, { color: theme.paper }]}>Done</Text>
-          </Pressable>
         </View>
       </View>
     </Modal>
@@ -887,9 +875,8 @@ export default function TableScreen({ onReplayIntro }) {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState('menu'); // landscape panel sub-view: 'menu' | 'settings'
-  // Reset the panel to the top-level menu when it closes, so the next open starts
-  // at 'menu' — unless a caller (e.g. SCORE → Stats) opened it straight to a view.
-  useEffect(() => { if (!menuOpen) setMenuView('menu'); }, [menuOpen]);
+  // Each time the menu opens, start at the top-level menu.
+  useEffect(() => { if (menuOpen) setMenuView('menu'); }, [menuOpen]);
   const [showScores, setShowScores] = useState(false);
   const [showRounds, setShowRounds] = useState(false);
   const [chipSize, setChipSize] = useState(null); // measured WILD box, copied to SCORE
@@ -1213,12 +1200,32 @@ export default function TableScreen({ onReplayIntro }) {
   // screen — which lands them on the crease. Shift them up so they center in the TOP half
   // (FOLD_OVERLAY_FRAC of window height). Tunable; 0.25 = middle of the top half.
   const FOLD_OVERLAY_FRAC = 0.25;
-  const foldOverlayShiftY = folded ? Math.round((FOLD_OVERLAY_FRAC - 0.5) * winH) : 0;
+  const foldOverlayShiftY = folded ? Math.round((FOLD_OVERLAY_FRAC - 0.5) * winH) + 20 : 0; // +20: clear the system clock/wifi
   // Folded: the long History list must fit the top half — fill its width and cap its
   // height so it stays on-screen (the list scrolls inside).
   const foldOverlayMaxW = folded ? Math.round(width - 40) : 0;
   const foldOverlayMaxH = folded ? Math.round(winH * FOLD_HINGE_FRAC) - 44 : 0;
   const frameH = Math.max(1, winH - (insets.top + 2) - (isLandscape ? insets.bottom : 0));
+  // Cap HUD popups (Scores / Rounds / Stats) to the frame so a long list scrolls
+  // inside the card instead of the card overflowing the screen.
+  // Fully-OPEN landscape (the large inner screen) shares the isLandscape path with
+  // the small cover screen, and BOTH carry a reserved side inset (the inner screen's
+  // wifi/clock cluster lives in an ~84pt right band), so insets can't tell them apart
+  // — only size does: the inner screen is physically large (its shorter side is
+  // ~670pt), the cover screen is a small strip. Guard inner-screen-only tweaks on this.
+  const innerOpenLandscape = isLandscape && Math.min(width, winH) >= 500;
+
+  // HUD popups (Scores / Rounds / Stats): a FIXED identical size on the short
+  // landscape screen AND in the folded "laptop" top half (so Scores and Rounds
+  // match); content-sized (capped) only in tall fully-open portrait. On the big
+  // inner landscape screen, cap the size so they read as modals, not full panels.
+  const overlayFixed = isLandscape || folded;
+  const overlayCardW = isLandscape
+    ? (innerOpenLandscape ? Math.min(520, Math.round(frameW * 0.6)) : Math.round(frameW * (1 - 2 * LS_PANEL_MH)))
+    : (folded ? Math.round(width * 0.88) : undefined);
+  const overlayMaxH = isLandscape
+    ? (innerOpenLandscape ? Math.min(600, Math.round(frameH * 0.80)) : Math.round(frameH * (1 - 2 * LS_PANEL_MV)))
+    : (folded ? Math.max(200, Math.round(foldOverlayMaxH * 0.82)) : Math.round(frameH * (1 - 2 * LS_PANEL_MV)));
   const lsBox = (k) => {
     const f = LS[k];
     return { position: 'absolute', left: frameW * f.x, top: frameH * f.y, width: frameW * f.w, height: frameH * f.h, ...(LS_DEBUG ? { borderWidth: 1, borderColor: 'rgba(0,120,255,0.45)' } : null) };
@@ -1282,6 +1289,21 @@ export default function TableScreen({ onReplayIntro }) {
   // Your dealer "D" in portrait: same size as landscape (landscape derives it from
   // its frame height, which is this proxy), so the badge is identical in both.
   const ptDealerSize = Math.round(ptHudFrameH * 0.0487);
+  // Portrait / folded menu: a floating panel in the UPPER half (above the crease at
+  // winH·FOLD_HINGE_FRAC), like the landscape panel — no grey scrim, nav glyphs in the
+  // top-right control strip. Keeping it off the crease follows Apple's Duo guidance and
+  // flows into laptop mode, where the content lives in the top half.
+  const ptCreaseY = Math.round(winH * FOLD_HINGE_FRAC);
+  const ptMenuTop = insets.top + 8;                            // top aligns with the hamburger's top
+  const ptMenuH = Math.max(160, ptCreaseY - FOLD_HINGE_GAP - 5 - ptMenuTop); // full gap (+5) so it clears the crease
+  // Reserve a right strip for the vertical control column (hamburger / ✕ / ‹), then center
+  // the panel on the players' cards in the width that's left — biased right toward them.
+  const ptStripColW = 64;
+  const ptMenuFrameW = width - ptStripColW;
+  const ptMenuNudgeX = Math.round(width * 0.03);
+  const ptMenuLeft = Math.round(ptMenuFrameW * 0.06) + ptMenuNudgeX;
+  const ptMenuRight = (width - Math.round(ptMenuFrameW * 0.94)) - ptMenuNudgeX;
+  const ptStripTop = insets.top + 8 + (LS_MENU_BTN_H + LS_MENU_STRIP_GAP); // ✕ one step below the hamburger
   // Landscape action-button text: center it in the tall button (the portrait
   // lineHeight/optical-lift nudge pushes it off-center when the button fills its box).
   const lsBtnTextStyle = { fontSize: lsActionFont, lineHeight: Math.round(lsActionFont * 1.12), transform: [{ translateY: 0 }] };
@@ -1297,12 +1319,28 @@ export default function TableScreen({ onReplayIntro }) {
   const lsMenuSide = Math.round(frameH * 0.065);
   // Shared anchor for the hamburger AND the stacked control-strip buttons below it, so the whole
   // vertical control column lines up in the strip. (Same expression the hamburger used inline.)
-  const lsHamTop = frameH * LS_MENU_TOP - LS_MENU_BTN_H / 2;
-  const lsHamRight = insets.right > 8
+  // Inner open screen: the wifi/clock cluster lives in the reserved RIGHT band (the
+  // 84pt right inset — the one consistent, measurable iOS element here). Keep the
+  // hamburger centered in that band, directly under the wifi (same X as the cover
+  // dock), but drop it by LS_INNER_HAM_TOP so it sits BELOW the cluster instead of
+  // behind it. The ✕/‹ stack below inherits lsHamTop/lsHamRight, so the whole control
+  // strip runs down the band.
+  const lsHamTop = innerOpenLandscape
+    ? insets.top + LS_INNER_HAM_TOP
+    : frameH * LS_MENU_TOP - LS_MENU_BTN_H / 2;
+  const lsHamRight = innerOpenLandscape
     ? -(insets.right + lsMenuSide) / 2 + frameW * LS_MENU_LEFT_NUDGE
-    : frameW * (1 - (LS.emerson.x + LS.emerson.w));
+    : (insets.right > 8
+      ? -(insets.right + lsMenuSide) / 2 + frameW * LS_MENU_LEFT_NUDGE
+      : frameW * (1 - (LS.emerson.x + LS.emerson.w)));
   const lsStripStep = LS_MENU_BTN_H + LS_MENU_STRIP_GAP; // vertical pitch of the stacked buttons
   // Menu panel: centered in the content area with the symmetric margins from the mockup.
+  // When the reserved strip is on the LEFT (insets.left large), nudge the panel left + down
+  // so its top-right corner clears the X button / reserved region.
+  const stripLeft = isLandscape && insets.left > 8 && insets.right <= 8;
+  const lsPanelDX = stripLeft ? Math.round(frameW * LS_PANEL_BDX) : 0;
+  const lsPanelDY = stripLeft ? Math.round(frameH * LS_PANEL_BDY) : 0;
+  const lsPanelTopDrop = innerOpenLandscape ? LS_INNER_PANEL_TOP_DROP : 0;
   const lsPanelW = Math.round(frameW * (1 - 2 * LS_PANEL_MH));
   const lsPanelInnerW = lsPanelW - 32; // minus the panel's 16px horizontal padding, for the grid
   // ---- Reusable render pieces shared by the portrait + landscape layouts, so
@@ -1993,8 +2031,8 @@ export default function TableScreen({ onReplayIntro }) {
               panel reads as floating over the board (its shadow does the lifting). */}
           <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent', zIndex: 45 }]} />
           <View style={[styles.lsMenuPanel, {
-            left: frameW * LS_PANEL_MH, right: frameW * LS_PANEL_MH,
-            top: frameH * LS_PANEL_MV, bottom: frameH * LS_PANEL_MV,
+            left: frameW * LS_PANEL_MH - lsPanelDX, right: frameW * LS_PANEL_MH + lsPanelDX,
+            top: frameH * LS_PANEL_MV + lsPanelDY + lsPanelTopDrop, bottom: frameH * LS_PANEL_MV - lsPanelDY,
             backgroundColor: theme.paper, borderColor: theme.line,
           }]}>
             <Text style={[styles.lsMenuTitle, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : menuView === 'stats' ? 'Stats' : menuView === 'how' ? 'How to Play' : 'Menu'}</Text>
@@ -2044,15 +2082,17 @@ export default function TableScreen({ onReplayIntro }) {
         <ScoresOverlay
           state={state}
           theme={theme}
-          shift={lsCenterShift}
+          shift={0}
           shiftY={foldOverlayShiftY}
+          maxH={overlayMaxH}
+          cardW={overlayCardW}
+          fixed={overlayFixed}
           onClose={() => setShowScores(false)}
-          onHistory={() => { setShowScores(false); setMenuView('stats'); setMenuOpen(true); }}
         />
       ) : null}
 
       {showRounds ? (
-        <RoundsOverlay state={state} theme={theme} shift={lsCenterShift} shiftY={foldOverlayShiftY} onClose={() => setShowRounds(false)} />
+        <RoundsOverlay state={state} theme={theme} shift={0} shiftY={foldOverlayShiftY} maxH={overlayMaxH} cardW={overlayCardW} fixed={overlayFixed} onClose={() => setShowRounds(false)} />
       ) : null}
 
       {pendingDiscard != null ? (
@@ -2066,7 +2106,21 @@ export default function TableScreen({ onReplayIntro }) {
       ) : null}
 
       {/* Portrait / folded: the bottom-sheet menu. Landscape uses the in-tree panel above. */}
-      <MenuOverlay visible={menuOpen && !isLandscape} onClose={() => setMenuOpen(false)} onNewGame={startNewGame} onReplayIntro={onReplayIntro} history={game.history} onResetStats={game.resetStats} />
+      <MenuOverlay
+        visible={menuOpen && !isLandscape}
+        onClose={() => setMenuOpen(false)}
+        onNewGame={startNewGame}
+        onReplayIntro={onReplayIntro}
+        history={game.history}
+        onResetStats={game.resetStats}
+        panelTop={ptMenuTop}
+        panelHeight={ptMenuH}
+        panelLeft={ptMenuLeft}
+        panelRight={ptMenuRight}
+        stripTop={ptStripTop}
+        stripRight={lsPadR + 8}
+        stripStep={lsStripStep}
+      />
     </View>
   );
 }
@@ -2103,9 +2157,6 @@ const styles = StyleSheet.create({
   burger: { width: 20, height: 14, justifyContent: 'space-between', alignItems: 'flex-end' },
   burgerBar: { height: 2, borderRadius: 2, width: '100%' },
   burgerBarMid: { height: 2, borderRadius: 2, width: 13 }, // middle line shorter on the left; right edges align
-  glyphBox: { width: 20, height: 18, alignItems: 'center', justifyContent: 'center' },
-  glyphBar: { position: 'absolute', width: 18, height: 2.2, borderRadius: 2 },
-  chevBar: { position: 'absolute', left: 4, width: 11, height: 2.2, borderRadius: 2 },
   lsMenuPanel: { position: 'absolute', borderWidth: 1, borderRadius: 18, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, zIndex: 50,
     shadowColor: '#000', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.22, shadowRadius: 28, elevation: 16 },
   lsMenuTitle: { fontFamily: 'Outfit_700Bold', fontSize: 17, paddingBottom: 6 },
@@ -2259,12 +2310,10 @@ const styles = StyleSheet.create({
   colPrefix: { fontFamily: 'Outfit_600SemiBold', fontSize: 14, width: 54, textAlign: 'right' },
   colPts: { fontFamily: 'Outfit_600SemiBold', fontSize: 14, width: 50, textAlign: 'right' },
   colTotal: { fontFamily: 'Outfit_700Bold', fontSize: 16, width: 52, textAlign: 'right', marginLeft: 10 },
-  resultBtn: { borderRadius: 14, paddingVertical: 14, alignItems: 'center', marginTop: 20 },
   resultBtnText: { fontFamily: 'Outfit_700Bold', fontSize: 15, textAlign: 'center' },
   resultHint: { fontFamily: 'Outfit_400Regular', fontSize: 12, textAlign: 'center', marginTop: 18 },
   btnRow: { flexDirection: 'row', gap: 10, marginTop: 20 },
   resultBtnHalf: { flex: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
-  roundsScroll: { maxHeight: 300, marginTop: 6 },
   roundRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, paddingHorizontal: 8, borderRadius: 10, marginBottom: 4 },
   roundIdx: { fontFamily: 'Outfit_700Bold', fontSize: 15, width: 24, textAlign: 'center' },
   roundWildChip: { width: 30, height: 30, borderRadius: 8, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
