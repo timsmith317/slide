@@ -1997,7 +1997,7 @@ export default function TableScreen({ onReplayIntro }) {
             top: frameH * LS_PANEL_MV, bottom: frameH * LS_PANEL_MV,
             backgroundColor: theme.paper, borderColor: theme.line,
           }]}>
-            <Text style={[styles.lsMenuTitle, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : menuView === 'stats' ? 'Stats' : 'Menu'}</Text>
+            <Text style={[styles.lsMenuTitle, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : menuView === 'stats' ? 'Stats' : menuView === 'how' ? 'How to Play' : 'Menu'}</Text>
             {/* flex wrapper bounds the body to the panel height so long views (Stats, Settings) scroll instead of spilling */}
             <View style={{ flex: 1, minHeight: 0 }}>
               <MenuContent

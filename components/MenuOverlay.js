@@ -37,7 +37,7 @@ export default function MenuOverlay({ visible, onClose, onNewGame, onReplayIntro
           ) : (
             <View style={styles.headerBtn} />
           )}
-          <Text style={[styles.title, { color: theme.ink }]}>{view === 'settings' ? 'Settings' : view === 'stats' ? 'Stats' : 'Menu'}</Text>
+          <Text style={[styles.title, { color: theme.ink }]}>{view === 'settings' ? 'Settings' : view === 'stats' ? 'Stats' : view === 'how' ? 'How to Play' : 'Menu'}</Text>
           <Pressable hitSlop={10} onPress={onClose} style={[styles.headerBtn, styles.headerBtnRight]}>
             <Text style={[styles.headerBtnText, { color: theme.inkSoft }]}>Done</Text>
           </Pressable>

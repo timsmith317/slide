@@ -42,7 +42,7 @@ export default function MenuContent({
         ]),
       },
       { key: 'settings', label: 'Settings', live: true, action: () => setView('settings') },
-      { key: 'how', label: 'How to Play', live: false, action: null },
+      { key: 'how', label: 'How to Play', live: true, action: () => setView('how') },
       { key: 'stats', label: 'Stats', live: Array.isArray(history), action: () => setView('stats') },
     ];
     return (
@@ -54,6 +54,48 @@ export default function MenuContent({
           </Pressable>
         ))}
       </View>
+    );
+  }
+
+  if (view === 'how') {
+    const H = ({ children }) => (
+      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 18 }]}>{children}</Text>
+    );
+    const P = ({ children }) => (
+      <Text style={[styles.howText, { color: theme.ink }]}>{children}</Text>
+    );
+    const LI = ({ children }) => (
+      <Text style={[styles.howItem, { color: theme.ink }]}>•  {children}</Text>
+    );
+    return (
+      <ScrollView contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false}>
+        <Text style={[styles.sectionLabel, { color: theme.inkSoft }]}>The goal</Text>
+        <P>SLIDE is a rummy game for you and three opponents, played over 12 rounds. The lowest total score wins — so each round you're trying to shed your cards, not hold them.</P>
+
+        <H>Each round</H>
+        <P>Every round deals more cards — three in round 1, up to fourteen in round 12 — and has its own wild rank that climbs with the round: 3s are wild in round 1, 4s in round 2, on up to Aces in round 12. Jokers are always wild.</P>
+
+        <H>Your turn</H>
+        <LI>Draw one card — the top of the stock, or the top card of any discard pile (including your own).</LI>
+        <LI>Then discard a card to end your turn — or slide, if your whole hand is ready.</LI>
+
+        <H>Melds</H>
+        <P>Cards only stop counting against you once they're part of a meld. There are two kinds:</P>
+        <LI>Set — three or more cards of the same rank, any suits.</LI>
+        <LI>Run — three or more cards in sequence in one suit (Aces play high or low — but not both).</LI>
+        <P>A wild card — the round's wild rank, or a joker — can stand in for any card in a set or run.</P>
+
+        <H>Sliding out</H>
+        <P>When every card in your hand forms melds, you slide: lay your whole hand down — one final discard is required. The first player to slide ends the round; everyone else gets one last turn, and on it you can lay down any complete melds you have to cut your losses.</P>
+
+        <H>Scoring</H>
+        <P>At the end of a round, the cards left in your hand count against you:</P>
+        <LI>2–10 — face value</LI>
+        <LI>J, Q, K — 10 each</LI>
+        <LI>Ace — 15</LI>
+        <LI>Joker — 20</LI>
+        <P>Rounds 10 and 11 count double, and round 12 counts triple, so the late rounds carry the most weight. After all 12 rounds, the lowest total wins.</P>
+      </ScrollView>
     );
   }
 
@@ -228,6 +270,10 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   backCell: { alignItems: 'center', paddingVertical: 7, borderRadius: 11, borderWidth: 2, gap: 5 },
   backName: { fontFamily: 'Outfit_500Medium', fontSize: 10 },
+
+  // How to Play
+  howText: { fontFamily: 'Outfit_400Regular', fontSize: 14, lineHeight: 21, marginTop: 7 },
+  howItem: { fontFamily: 'Outfit_400Regular', fontSize: 14, lineHeight: 21, marginTop: 5, paddingLeft: 2 },
 
   // Stats
   recordCard: { borderWidth: 1, borderRadius: 14, paddingVertical: 14, alignItems: 'center' },
