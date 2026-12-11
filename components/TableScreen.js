@@ -24,7 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, runOnJS, Easing } from 'react-native-reanimated';
 import * as G from '../lib/slideGame';
 import { ROUNDS, RANKS, isWild, meldType } from '../lib/slideRules';
-import { useTheme, alpha } from '../theme/theme';
+import { useTheme, alpha, DEFAULT_PLAYER_NAMES } from '../theme/theme';
 import { useSlideGame } from '../lib/useSlideGame';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useHinge } from 'expo-hinge';
@@ -805,7 +805,7 @@ const PT_HAND_UP = 6;
 const PT_SHIFT_X = -10;
 
 export default function TableScreen({ onReplayIntro }) {
-  const { theme, mode, setMode, cardBack, setCardBack } = useTheme();
+  const { theme, mode, setMode, cardBack, setCardBack, playerNames, setPlayerNames, randomizeOrder, setRandomizeOrder } = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height: winH } = useWindowDimensions();
   const isLandscape = width > winH;
@@ -902,6 +902,37 @@ export default function TableScreen({ onReplayIntro }) {
 
   const game = useSlideGame(0);
   const { state } = game;
+
+  // Resolve the display name for a given Settings slot (0 = human, 1-3 = AI),
+  // falling back to the default when the field is blank.
+  const nameForSlot = (slot) => {
+    const src = (playerNames && playerNames.length === 4) ? playerNames : DEFAULT_PLAYER_NAMES;
+    return (src[slot] || '').trim() || DEFAULT_PLAYER_NAMES[slot];
+  };
+
+  // Start a new game using the player names from Settings, shuffling the three AI seats when
+  // "Randomize player order" is on. The human (slot 0) keeps its seat. Each seat records which
+  // Settings slot it shows, so names stay editable live. Used by every "New Game" entry point.
+  const startNewGame = () => {
+    const aiSlots = [1, 2, 3];
+    if (randomizeOrder) {
+      for (let i = aiSlots.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [aiSlots[i], aiSlots[j]] = [aiSlots[j], aiSlots[i]];
+      }
+    }
+    const slots = [0, ...aiSlots];
+    game.newGame({ names: slots.map(nameForSlot), options: { dealerMode: 'rotate', slots } });
+  };
+
+  // Live names: whenever a name is edited in Settings, re-label the seated
+  // players right away (respecting the slot each seat was dealt) instead of
+  // waiting for the next new game.
+  useEffect(() => {
+    if (!state || !Array.isArray(state.players)) return;
+    const names = state.players.map((p, i) => nameForSlot(p.slot != null ? p.slot : i));
+    if (names.some((nm, i) => nm !== state.players[i].name)) game.setNames(names);
+  }, [playerNames, state]);
 
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1398,7 +1429,7 @@ export default function TableScreen({ onReplayIntro }) {
   // between the piles (folded) without duplicating the phase logic.
   const actionSpec =
     state.phase === 'scoring' ? { onPress: () => { if (game.nextRound) game.nextRound(); }, label: 'Next Round →', bg: theme.ink, color: theme.paper } :
-    state.phase === 'gameOver' ? { onPress: () => game.newGame(), label: 'New Game', bg: theme.ink, color: theme.paper } :
+    state.phase === 'gameOver' ? { onPress: () => startNewGame(), label: 'New Game', bg: theme.ink, color: theme.paper } :
     game.canSlide ? { onPress: game.slide, label: 'Slide', bg: theme.accent, color: '#ffffff' } :
     (game.canLayDown && game.hasLayableMeld) ? { onPress: () => { if (layValid) { game.layMeld(selected); setSelected([]); } }, label: 'Lay Down', bg: layValid ? theme.accent : theme.line, color: layValid ? '#ffffff' : theme.inkSoft, disabled: !layValid } :
     { label: idleLabel, bg: theme.line, color: theme.inkSoft, idle: true };
@@ -2019,7 +2050,9 @@ export default function TableScreen({ onReplayIntro }) {
             <MenuContent
               view={menuView} setView={setMenuView} theme={theme}
               mode={mode} setMode={setMode} cardBack={cardBack} setCardBack={setCardBack}
-              onNewGame={() => game.newGame()} onReplayIntro={onReplayIntro}
+              playerNames={playerNames} setPlayerNames={setPlayerNames}
+              randomizeOrder={randomizeOrder} setRandomizeOrder={setRandomizeOrder}
+              onNewGame={startNewGame} onReplayIntro={onReplayIntro}
               onClose={() => setMenuOpen(false)} availW={lsPanelInnerW}
             />
           </View>
@@ -2082,7 +2115,7 @@ export default function TableScreen({ onReplayIntro }) {
       ) : null}
 
       {/* Portrait / folded: the bottom-sheet menu. Landscape uses the in-tree panel above. */}
-      <MenuOverlay visible={menuOpen && !isLandscape} onClose={() => setMenuOpen(false)} onNewGame={() => game.newGame()} onReplayIntro={onReplayIntro} />
+      <MenuOverlay visible={menuOpen && !isLandscape} onClose={() => setMenuOpen(false)} onNewGame={startNewGame} onReplayIntro={onReplayIntro} />
     </View>
   );
 }

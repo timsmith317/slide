@@ -10,20 +10,27 @@
 // portrait, the narrower panel width in landscape).
 
 import React from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, Alert } from 'react-native';
-import { THEME_MODES, alpha } from '../theme/theme';
+import { View, Text, StyleSheet, Pressable, ScrollView, Alert, TextInput, Switch } from 'react-native';
+import { THEME_MODES, DEFAULT_PLAYER_NAMES, alpha } from '../theme/theme';
 import { BACK_ORDER, CARD_BACKS } from '../lib/cardBacks';
 import CardBack from './CardBack';
 
 const MODE_LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
+const BACK_COLS = 4; // card backs shown this many across (smaller previews)
+const PLAYER_TAG_W = 96; // room for the player label so it never wraps
 
 export default function MenuContent({
   view, setView, theme, mode, setMode, cardBack, setCardBack,
+  playerNames, setPlayerNames, randomizeOrder, setRandomizeOrder,
   onNewGame, onReplayIntro, onClose, availW,
 }) {
-  const backCols = 3;
-  const gridGap = 12;
-  const backW = (availW - gridGap * (backCols - 1)) / backCols;
+  const gridGap = 10;
+  // Floor so 4 cells + 3 gaps never exceed availW by a sub-pixel and wrap early.
+  const backW = Math.floor((availW - gridGap * (BACK_COLS - 1)) / BACK_COLS);
+  const names = playerNames && playerNames.length === 4 ? playerNames : DEFAULT_PLAYER_NAMES;
+  // Name field: comfortably sized, not the full modal width, so the row stays balanced.
+  const nameInputW = Math.min(196, Math.max(140, availW - PLAYER_TAG_W));
+  const setName = (i, t) => setPlayerNames && setPlayerNames(names.map((n, idx) => (idx === i ? t : n)));
 
   if (view === 'menu') {
     const rows = [
@@ -51,7 +58,7 @@ export default function MenuContent({
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false}>
+    <ScrollView contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {/* Appearance */}
       <Text style={[styles.sectionLabel, { color: theme.inkSoft }]}>Appearance</Text>
       <View style={[styles.segment, { borderColor: theme.line, backgroundColor: theme.card }]}>
@@ -66,8 +73,8 @@ export default function MenuContent({
       </View>
 
       {/* Card back */}
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 26 }]}>Card Back</Text>
-      <View style={styles.grid}>
+      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 22 }]}>Card Back</Text>
+      <View style={[styles.grid, { gap: gridGap }]}>
         {BACK_ORDER.map((id) => {
           const selected = cardBack === id;
           return (
@@ -80,15 +87,44 @@ export default function MenuContent({
                 backgroundColor: selected ? alpha(theme.accent, 10) : 'transparent',
               }]}
             >
-              <CardBack id={id} width={backW - 20} shadow={false} />
-              <Text style={[styles.backName, { color: selected ? theme.accent : theme.inkSoft }]}>{CARD_BACKS[id].name}</Text>
+              <CardBack id={id} width={backW - 14} shadow={false} />
+              <Text numberOfLines={1} style={[styles.backName, { color: selected ? theme.accent : theme.inkSoft }]}>{CARD_BACKS[id].name}</Text>
             </Pressable>
           );
         })}
       </View>
 
+      {/* Players */}
+      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 22 }]}>Players</Text>
+      {names.map((nm, i) => (
+        <View key={i} style={styles.playerRow}>
+          <Text numberOfLines={1} style={[styles.playerTag, { width: PLAYER_TAG_W, color: theme.inkSoft }]}>{i === 0 ? 'You' : `Player ${i}`}</Text>
+          <TextInput
+            value={nm}
+            onChangeText={(t) => setName(i, t)}
+            placeholder={DEFAULT_PLAYER_NAMES[i]}
+            placeholderTextColor={theme.inkSoft}
+            maxLength={16}
+            selectTextOnFocus
+            style={[styles.nameInput, { width: nameInputW, color: theme.ink, borderColor: theme.line, backgroundColor: theme.card }]}
+          />
+        </View>
+      ))}
+      <View style={[styles.toggleRow, { borderColor: theme.line }]}>
+        <View style={{ flex: 1, paddingRight: 12 }}>
+          <Text style={[styles.toggleLabel, { color: theme.ink }]}>Randomize player order</Text>
+          <Text style={[styles.toggleSub, { color: theme.inkSoft }]}>Shuffle the seats each new game.</Text>
+        </View>
+        <Switch
+          value={!!randomizeOrder}
+          onValueChange={(v) => setRandomizeOrder && setRandomizeOrder(v)}
+          trackColor={{ true: theme.accent, false: theme.line }}
+        />
+      </View>
+      <Text style={[styles.hint, { color: theme.inkSoft }]}>Player order changes take effect on your next new game.</Text>
+
       {/* About */}
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 26 }]}>About</Text>
+      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 22 }]}>About</Text>
       <Pressable
         onPress={() => { onClose && onClose(); if (onReplayIntro) setTimeout(onReplayIntro, 400); }}
         style={({ pressed }) => [styles.aboutBtn, { borderColor: theme.line, backgroundColor: pressed ? theme.card : 'transparent' }]}
@@ -109,18 +145,30 @@ const styles = StyleSheet.create({
   menuLabel: { fontFamily: 'Outfit_500Medium', fontSize: 17 },
   menuChevron: { fontFamily: 'Outfit_500Medium', fontSize: 16 },
 
-  settingsBody: { paddingVertical: 8, paddingBottom: 24 },
+  settingsBody: { paddingVertical: 8, paddingBottom: 28 },
   sectionLabel: {
     fontFamily: 'Outfit_600SemiBold', fontSize: 11, letterSpacing: 1.5,
-    textTransform: 'uppercase', marginBottom: 10,
+    textTransform: 'uppercase', marginBottom: 9,
   },
-  segment: { flexDirection: 'row', borderWidth: 1, borderRadius: 12, padding: 3 },
-  segmentBtn: { flex: 1, paddingVertical: 10, borderRadius: 9, alignItems: 'center' },
-  segmentText: { fontFamily: 'Outfit_600SemiBold', fontSize: 14 },
 
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  backCell: { alignItems: 'center', paddingVertical: 10, borderRadius: 14, borderWidth: 2, gap: 8 },
-  backName: { fontFamily: 'Outfit_500Medium', fontSize: 11 },
+  // Appearance — slightly smaller than before
+  segment: { flexDirection: 'row', borderWidth: 1, borderRadius: 11, padding: 3 },
+  segmentBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  segmentText: { fontFamily: 'Outfit_600SemiBold', fontSize: 13 },
+
+  // Card back — smaller, 4 across
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  backCell: { alignItems: 'center', paddingVertical: 7, borderRadius: 11, borderWidth: 2, gap: 5 },
+  backName: { fontFamily: 'Outfit_500Medium', fontSize: 10 },
+
+  // Players
+  playerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  playerTag: { fontFamily: 'Outfit_600SemiBold', fontSize: 13 },
+  nameInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontFamily: 'Outfit_500Medium', fontSize: 15 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, marginTop: 4, borderTopWidth: 1 },
+  toggleLabel: { fontFamily: 'Outfit_600SemiBold', fontSize: 15 },
+  toggleSub: { fontFamily: 'Outfit_400Regular', fontSize: 12, marginTop: 2 },
+  hint: { fontFamily: 'Outfit_400Regular', fontSize: 12, marginTop: 8, fontStyle: 'italic' },
 
   aboutBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

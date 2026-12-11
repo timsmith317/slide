@@ -12,7 +12,7 @@ import { useTheme } from '../theme/theme';
 import MenuContent from './MenuContent';
 
 export default function MenuOverlay({ visible, onClose, onNewGame, onReplayIntro }) {
-  const { theme, mode, setMode, cardBack, setCardBack } = useTheme();
+  const { theme, mode, setMode, cardBack, setCardBack, playerNames, setPlayerNames, randomizeOrder, setRandomizeOrder } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [view, setView] = useState('menu');
@@ -51,6 +51,10 @@ export default function MenuOverlay({ visible, onClose, onNewGame, onReplayIntro
           setMode={setMode}
           cardBack={cardBack}
           setCardBack={setCardBack}
+          playerNames={playerNames}
+          setPlayerNames={setPlayerNames}
+          randomizeOrder={randomizeOrder}
+          setRandomizeOrder={setRandomizeOrder}
           onNewGame={onNewGame}
           onReplayIntro={onReplayIntro}
           onClose={onClose}

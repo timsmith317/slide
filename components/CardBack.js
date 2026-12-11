@@ -9,10 +9,10 @@ import { SvgXml } from 'react-native-svg';
 import { CARD_BACKS, DEFAULT_BACK } from '../lib/cardBacks';
 import { useTheme } from '../theme/theme';
 
-// These two backs are heavy/clip-path-based and render unreliably via SvgXml,
-// so they ship as crisp rasterized PNGs instead.
+// These backs are heavy (clip-path / <symbol>+<use> tiling) and render
+// unreliably via SvgXml, so they ship as crisp rasterized PNGs instead.
 const BACK_IMAGES = {
-  H4: require('../assets/backs/H4.png'),
+  D: require('../assets/backs/D.png'),
   H10: require('../assets/backs/H10.png'),
 };
 
