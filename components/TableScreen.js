@@ -340,12 +340,13 @@ function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, 
   );
 }
 
-function Hamburger({ color }) {
+function Hamburger({ color, scale = 1 }) {
+  const s = (v) => Math.round(v * scale);
   return (
-    <View style={styles.burger}>
-      <View style={[styles.burgerBar, { backgroundColor: color }]} />
-      <View style={[styles.burgerBarMid, { backgroundColor: color }]} />
-      <View style={[styles.burgerBar, { backgroundColor: color }]} />
+    <View style={[styles.burger, { width: s(20), height: s(14) }]}>
+      <View style={[styles.burgerBar, { backgroundColor: color, height: Math.max(2, s(2)) }]} />
+      <View style={[styles.burgerBarMid, { backgroundColor: color, height: Math.max(2, s(2)), width: s(13) }]} />
+      <View style={[styles.burgerBar, { backgroundColor: color, height: Math.max(2, s(2)) }]} />
     </View>
   );
 }
@@ -384,7 +385,7 @@ function DealerBadge({ theme, style, size }) {
   );
 }
 
-function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, compact, fill, cardW, nameSize, dealerSize }) {
+function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, compact, fill, cardW, nameSize, dealerSize, maxPanelW }) {
   // Border WIDTH is constant so the panel never changes size between turns; the
   // active turn shows an accent border. The dealer is marked with the D chip.
   const borderColor = isTurn ? theme.accent : theme.line;
@@ -399,7 +400,11 @@ function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, comp
       style={[
         styles.oppPanel,
         compact && !fill && styles.oppPanelLs,
-        fill && { flex: 0, width: '100%', height: '100%', paddingVertical: pad, paddingHorizontal: pad, gap: Math.round(pad * 0.6), borderRadius: radius, justifyContent: 'space-between' },
+        // maxWidth override: styles.oppPanel caps the panel at 148pt. That cap is why
+        // widening the seat box never widened the visible backdrop, and why the capped
+        // panel sat left-aligned (off-center). In fill mode let the panel fill its box up
+        // to maxPanelW (the seat width on tablet); default 148 keeps the Duo unchanged.
+        fill && { flex: 0, width: '100%', maxWidth: maxPanelW || 148, height: '100%', paddingVertical: pad, paddingHorizontal: pad, gap: Math.round(pad * 0.6), borderRadius: radius, justifyContent: 'space-between' },
         { borderColor, backgroundColor: theme.card },
       ]}
     >
@@ -1214,6 +1219,25 @@ export default function TableScreen({ onReplayIntro }) {
   // — only size does: the inner screen is physically large (its shorter side is
   // ~670pt), the cover screen is a small strip. Guard inner-screen-only tweaks on this.
   const innerOpenLandscape = isLandscape && Math.min(width, winH) >= 500;
+  // Tablet (iPad) landscape: the inner-open path is hit, but the status bar is on TOP
+  // and there's no reserved side band (insets.right ~0). Used to tune a few things for
+  // the big tablet screen — a shrunken action button, larger HUD text, wider opponent
+  // cards — all gated so the Duo (side-band) landscape stays exactly as locked.
+  const tabletLandscape = innerOpenLandscape && insets.right <= 8;
+  // Device-adjusted landscape map: on a tablet the raw LS message box + "Slide" action
+  // button read oversized, so shrink those. Everything else inherits the shared LS
+  // fractions (Duo landscape unchanged). The opponent SEATS are positioned/sized
+  // explicitly for tablet below (see tabletSeat), so they are NOT overridden here.
+  const LSd = tabletLandscape
+    ? {
+        ...LS,
+        // Action button matches the message box width and mirrors it on the right, both
+        // narrowed by ~30px (0.26->0.238 of a 1344pt frame). Symmetric about 0.50:
+        // message 0.03-0.268, action 0.732-0.97.
+        message: { ...LS.message, w: 0.238, h: 0.09 },
+        action:  { ...LS.action,  x: 0.732, w: 0.238, h: 0.08 },
+      }
+    : LS;
 
   // HUD popups (Scores / Rounds / Stats): a FIXED identical size on the short
   // landscape screen AND in the folded "laptop" top half (so Scores and Rounds
@@ -1227,7 +1251,7 @@ export default function TableScreen({ onReplayIntro }) {
     ? (innerOpenLandscape ? Math.min(600, Math.round(frameH * 0.80)) : Math.round(frameH * (1 - 2 * LS_PANEL_MV)))
     : (folded ? Math.max(200, Math.round(foldOverlayMaxH * 0.82)) : Math.round(frameH * (1 - 2 * LS_PANEL_MV)));
   const lsBox = (k) => {
-    const f = LS[k];
+    const f = LSd[k];
     return { position: 'absolute', left: frameW * f.x, top: frameH * f.y, width: frameW * f.w, height: frameH * f.h, ...(LS_DEBUG ? { borderWidth: 1, borderColor: 'rgba(0,120,255,0.45)' } : null) };
   };
   // ---- One shared card size for the whole landscape board ----
@@ -1254,6 +1278,18 @@ export default function TableScreen({ onReplayIntro }) {
   const szLs = { cardW: lsFixedCardW, overlap: lsOverlap };
   // Opponent name tied to the card; the seat boxes hold the full-size card + name.
   const lsOppNameSize = Math.max(11, Math.round(lsCardW * 0.26));
+  // Tablet opponent seats: a backdrop that FRAMES the unified-size card (lsCardW — the
+  // same size as the hand/stock/discard cards) plus its name, laid out evenly across the
+  // width so the middle seat (Parker) centers on the board axis (frameW/2), aligning with
+  // the Round label and the stock/discard cluster. T_SEAT_MARGIN is the backdrop width
+  // beyond the card (half on each side) — the one knob to widen/narrow the backdrops.
+  const T_SEAT_MARGIN = 89;
+  const tSeatW = Math.round(lsCardW + T_SEAT_MARGIN);
+  const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + 56);
+  const tSeatY = Math.round(frameH * 0.155);
+  const tSeatGap = Math.round((frameW - 3 * tSeatW) / 4); // equal gaps == equal outer margins ⇒ middle seat centered
+  const tSeatLeft = { sawyer: tSeatGap, parker: 2 * tSeatGap + tSeatW, emerson: 3 * tSeatGap + 2 * tSeatW };
+  const tabletSeat = (k) => ({ position: 'absolute', left: tSeatLeft[k], top: tSeatY, width: tSeatW, height: tSeatH });
   // Dealer "D" badge size — a fixed fraction of the frame (NOT the card size), so
   // it stays constant regardless of card-size changes. Shared by the human's badge
   // on the table and the opponents' badges in their panels.
@@ -1266,16 +1302,25 @@ export default function TableScreen({ onReplayIntro }) {
   const lsLabelAvail = (lsCardW + 24) - 2 * lsSlotPadX;   // slot inner width
   // DISCARD width ≈ 7 chars × ~0.64em + 6 × 0.5px tracking; invert to the largest fitting size.
   const lsSlotFit = Math.floor((lsLabelAvail - 3) / 4.5);
-  const lsSlotLabel = Math.max(8, Math.min(Math.round(lsCardW * 0.14), lsSlotFit));
+  // Tablet: let the STOCK/DISCARD labels grow to the largest size that still fits DISCARD
+  // on the card (lsSlotFit), so they read properly on the big screen.
+  const lsSlotCapK = tabletLandscape ? 0.19 : 0.14;
+  const lsSlotLabel = Math.max(8, Math.min(Math.round(lsCardW * lsSlotCapK), lsSlotFit));
   const lsSlotLabelStyle = { fontSize: lsSlotLabel, lineHeight: Math.round(lsSlotLabel * 1.2), letterSpacing: 0.5, textAlign: 'center' };
   // Header + control fonts, each from its own box height.
   const lsLogoFont = Math.round(frameH * LS.logo.h * 0.9);
   const lsRoundFont = Math.round(frameH * LS.round.h * 0.5);
-  const lsScoreFont = Math.round(frameH * LS.score.h * 0.3);
-  const lsWildRankFont = Math.round(frameH * LS.wild.h * 0.40);
-  const lsWildLabelFont = Math.max(8, Math.round(frameH * LS.wild.h * 0.15));
-  const lsMsgFont = Math.max(12, Math.round(frameH * LS.message.h * 0.2));
-  const lsActionFont = Math.max(13, Math.round(frameH * LS.action.h * 0.3));
+  // Tablet: the Score label + Wild number read too small on the big screen — bump those
+  // by 1.4; the "WILD" word needs more, so it gets its own 2.0 factor (rank stays 1.4).
+  const lsHudFontK = tabletLandscape ? 1.4 : 1;
+  const lsWildLabelK = tabletLandscape ? 2.0 : 1;
+  const lsScoreFont = Math.round(frameH * LS.score.h * 0.3 * lsHudFontK);
+  const lsWildRankFont = Math.round(frameH * LS.wild.h * 0.40 * lsHudFontK);
+  const lsWildLabelFont = Math.max(8, Math.round(frameH * LS.wild.h * 0.15 * lsWildLabelK));
+  // Tablet: the message + "Slide" button text reads a touch small, so nudge both up.
+  const tBtnTextK = tabletLandscape ? 1.25 : 1;
+  const lsMsgFont = Math.max(12, Math.round(frameH * LSd.message.h * 0.2 * tBtnTextK));
+  const lsActionFont = Math.max(13, Math.round(frameH * LSd.action.h * 0.3 * tBtnTextK));
   // Portrait HUD sizing — match landscape exactly. Landscape sizes its HUD from the
   // landscape frame height, which is the device's short side (= this portrait window
   // WIDTH) minus the landscape safe-area. Deriving it here renders the portrait Wild,
@@ -1319,28 +1364,33 @@ export default function TableScreen({ onReplayIntro }) {
   const lsMenuSide = Math.round(frameH * 0.065);
   // Shared anchor for the hamburger AND the stacked control-strip buttons below it, so the whole
   // vertical control column lines up in the strip. (Same expression the hamburger used inline.)
-  // Inner open screen: the wifi/clock cluster lives in the reserved RIGHT band (the
-  // 84pt right inset — the one consistent, measurable iOS element here). Keep the
-  // hamburger centered in that band, directly under the wifi (same X as the cover
-  // dock), but drop it by LS_INNER_HAM_TOP so it sits BELOW the cluster instead of
-  // behind it. The ✕/‹ stack below inherits lsHamTop/lsHamRight, so the whole control
-  // strip runs down the band.
-  const lsHamTop = innerOpenLandscape
+  // The wifi-band dock only applies when there IS a reserved side band — the Duo inner
+  // screen, where the wifi/clock cluster lives in an ~84pt right inset. A tablet (iPad)
+  // also hits innerOpenLandscape (large screen), but its status bar is on TOP and there
+  // is no side inset (insets.right ~0), so the band dock would push the button off the
+  // right edge. Gate the dock on an actual side band; without one, fall back to the
+  // on-screen HUD-row placement (right edge at Emerson's card edge), same as the cover
+  // screen. The ✕/‹ stack below inherits lsHamTop/lsHamRight.
+  const innerSideBand = innerOpenLandscape && insets.right > 8;
+  // Tablet hamburger is 1.5x bigger (see <Hamburger scale> + padding in render), so its
+  // box is taller — center THAT height on the HUD band, and space the ✕/‹ strip to it.
+  const lsHamBtnH = tabletLandscape ? 53 : LS_MENU_BTN_H;
+  const lsHamTop = innerSideBand
     ? insets.top + LS_INNER_HAM_TOP
-    : frameH * LS_MENU_TOP - LS_MENU_BTN_H / 2;
-  const lsHamRight = innerOpenLandscape
+    : frameH * LS_MENU_TOP - lsHamBtnH / 2;
+  const lsHamRight = innerSideBand
     ? -(insets.right + lsMenuSide) / 2 + frameW * LS_MENU_LEFT_NUDGE
     : (insets.right > 8
       ? -(insets.right + lsMenuSide) / 2 + frameW * LS_MENU_LEFT_NUDGE
       : frameW * (1 - (LS.emerson.x + LS.emerson.w)));
-  const lsStripStep = LS_MENU_BTN_H + LS_MENU_STRIP_GAP; // vertical pitch of the stacked buttons
+  const lsStripStep = lsHamBtnH + LS_MENU_STRIP_GAP; // vertical pitch of the stacked buttons
   // Menu panel: centered in the content area with the symmetric margins from the mockup.
   // When the reserved strip is on the LEFT (insets.left large), nudge the panel left + down
   // so its top-right corner clears the X button / reserved region.
   const stripLeft = isLandscape && insets.left > 8 && insets.right <= 8;
   const lsPanelDX = stripLeft ? Math.round(frameW * LS_PANEL_BDX) : 0;
   const lsPanelDY = stripLeft ? Math.round(frameH * LS_PANEL_BDY) : 0;
-  const lsPanelTopDrop = innerOpenLandscape ? LS_INNER_PANEL_TOP_DROP : 0;
+  const lsPanelTopDrop = innerSideBand ? LS_INNER_PANEL_TOP_DROP : 0;
   const lsPanelW = Math.round(frameW * (1 - 2 * LS_PANEL_MH));
   const lsPanelInnerW = lsPanelW - 32; // minus the panel's 16px horizontal padding, for the grid
   // ---- Reusable render pieces shared by the portrait + landscape layouts, so
@@ -1833,13 +1883,13 @@ export default function TableScreen({ onReplayIntro }) {
           <Pressable
             onPress={() => setMenuOpen((o) => !o)}
             hitSlop={10}
-            style={[styles.menuBtn, { position: 'absolute', top: lsHamTop, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
+            style={[styles.menuBtn, tabletLandscape && { paddingHorizontal: 18, paddingVertical: 15, borderRadius: 16 }, { position: 'absolute', top: lsHamTop, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
           >
-            <Hamburger color={theme.ink} />
+            <Hamburger color={theme.ink} scale={tabletLandscape ? 1.5 : 1} />
           </Pressable>
 
           {oppMid ? (
-            <View style={lsBox('parker')}>
+            <View style={tabletLandscape ? tabletSeat('parker') : lsBox('parker')}>
               <OpponentPanel
                 player={oppMid}
                 theme={theme}
@@ -1849,6 +1899,7 @@ export default function TableScreen({ onReplayIntro }) {
                 fill
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
+                maxPanelW={tabletLandscape ? tSeatW : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppMid.seat)}
               />
@@ -1925,7 +1976,7 @@ export default function TableScreen({ onReplayIntro }) {
       {isLandscape ? (
         <>
           {oppLeft ? (
-            <View style={lsBox('sawyer')}>
+            <View style={tabletLandscape ? tabletSeat('sawyer') : lsBox('sawyer')}>
               <OpponentPanel
                 player={oppLeft}
                 theme={theme}
@@ -1935,13 +1986,14 @@ export default function TableScreen({ onReplayIntro }) {
                 fill
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
+                maxPanelW={tabletLandscape ? tSeatW : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppLeft.seat)}
               />
             </View>
           ) : null}
           {oppRight ? (
-            <View style={lsBox('emerson')}>
+            <View style={tabletLandscape ? tabletSeat('emerson') : lsBox('emerson')}>
               <OpponentPanel
                 player={oppRight}
                 theme={theme}
@@ -1951,6 +2003,7 @@ export default function TableScreen({ onReplayIntro }) {
                 fill
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
+                maxPanelW={tabletLandscape ? tSeatW : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppRight.seat)}
               />
