@@ -769,6 +769,11 @@ export default function TableScreen({ onReplayIntro }) {
     : 180;
   const folded = !isLandscape && hingeAngle > 20 && hingeAngle < FOLD_OPEN_ANGLE;
   const foldTarget = Math.max(0, Math.min(1, (FOLD_OPEN_ANGLE - hingeAngle) / (FOLD_OPEN_ANGLE - FOLD_CLOSED_ANGLE)));
+  // Tablet landscape = a large landscape screen with the status bar on top and NO
+  // reserved side band (iPad); the Duo inner screen is excluded (it has an ~84pt side
+  // inset). Defined early so useAside (and the board scaling) can gate on it.
+  const innerOpenLandscape = isLandscape && Math.min(width, winH) >= 500;
+  const tabletLandscape = innerOpenLandscape && insets.right <= 8;
   // This device's hinge sensor is effectively binary: it reports ~180° (open) or ~104°
   // (partially folded) with nothing in between, so there's no continuous angle to ride — the
   // instant you start folding, foldTarget snaps to 1. Rather than pop, we GLIDE foldAnim along
@@ -1037,7 +1042,7 @@ export default function TableScreen({ onReplayIntro }) {
   // Set-aside tray (portrait, normal play only — not while laying down post-slide).
   // Cards you set aside stay part of your hand for the engine; this only splits them
   // out of the draggable strip into a tray above it, so your working hand is cleaner.
-  const useAside = !isLandscape && (!me.meldsLaidDown || me.meldsLaidDown.length === 0);
+  const useAside = (!isLandscape || tabletLandscape) && (!me.meldsLaidDown || me.meldsLaidDown.length === 0);
   const cardById = {};
   hand.forEach((c) => { cardById[c.id] = c; });
   const asideSet = {};
@@ -1157,7 +1162,7 @@ export default function TableScreen({ onReplayIntro }) {
       trayCardW = Math.max(26, Math.min(baseTrayW, fitW));
     }
   }
-  const trayStep = Math.max(12, Math.round(trayCardW * 0.52));
+  let trayStep = Math.max(12, Math.round(trayCardW * 0.52));
 
   // ptCtrlW (portrait centered message/action width) is hoisted above the early-return.
 
@@ -1213,17 +1218,8 @@ export default function TableScreen({ onReplayIntro }) {
   const frameH = Math.max(1, winH - (insets.top + 2) - (isLandscape ? insets.bottom : 0));
   // Cap HUD popups (Scores / Rounds / Stats) to the frame so a long list scrolls
   // inside the card instead of the card overflowing the screen.
-  // Fully-OPEN landscape (the large inner screen) shares the isLandscape path with
-  // the small cover screen, and BOTH carry a reserved side inset (the inner screen's
-  // wifi/clock cluster lives in an ~84pt right band), so insets can't tell them apart
-  // — only size does: the inner screen is physically large (its shorter side is
-  // ~670pt), the cover screen is a small strip. Guard inner-screen-only tweaks on this.
-  const innerOpenLandscape = isLandscape && Math.min(width, winH) >= 500;
-  // Tablet (iPad) landscape: the inner-open path is hit, but the status bar is on TOP
-  // and there's no reserved side band (insets.right ~0). Used to tune a few things for
-  // the big tablet screen — a shrunken action button, larger HUD text, wider opponent
-  // cards — all gated so the Duo (side-band) landscape stays exactly as locked.
-  const tabletLandscape = innerOpenLandscape && insets.right <= 8;
+  // (innerOpenLandscape / tabletLandscape are defined up near the fold detection so
+  // useAside and the board scaling can gate on them.)
   // Device-adjusted landscape map: on a tablet the raw LS message box + "Slide" action
   // button read oversized, so shrink those. Everything else inherits the shared LS
   // fractions (Duo landscape unchanged). The opponent SEATS are positioned/sized
@@ -1233,9 +1229,14 @@ export default function TableScreen({ onReplayIntro }) {
         ...LS,
         // Action button matches the message box width and mirrors it on the right, both
         // narrowed by ~30px (0.26->0.238 of a 1344pt frame). Symmetric about 0.50:
-        // message 0.03-0.268, action 0.732-0.97.
-        message: { ...LS.message, w: 0.238, h: 0.09 },
-        action:  { ...LS.action,  x: 0.732, w: 0.238, h: 0.08 },
+        // message 0.03-0.268, action 0.732-0.97. Moved UP (y 0.45) with the rest of the
+        // board so the scratch tray + hand fit in the lower third.
+        // Vertical reflow for the tray: pull the center (stock/discard) up and shorten
+        // it, move the hand DOWN + shorter, opening a band (~0.60-0.80) for the tray.
+        table:   { ...LS.table,   y: 0.386, h: 0.19 },
+        message: { ...LS.message, x: 0.0712, y: 0.436, w: 0.238, h: 0.09 },
+        action:  { ...LS.action,  x: 0.6908, y: 0.436, w: 0.238, h: 0.08 },
+        hand:    { ...LS.hand,    y: 0.80, h: 0.20 },
       }
     : LS;
 
@@ -1261,8 +1262,19 @@ export default function TableScreen({ onReplayIntro }) {
   // slots — now uses this SAME size (lsCardW), so the screen reads as one
   // consistent set. The seat boxes (LS map) grow vertically to hold the full card.
   const lsAvail = frameW * LS.hand.w * 0.98;
-  const lsFixedCardW = handCardSize(MAX_HAND_CARDS, lsAvail, (frameH * LS.hand.h) / CARD_ASPECT).cardW;
+  // Tablet: scale the whole board's cards down (T_BOARD_SCALE) so a scratch tray fits
+  // above the hand like portrait. One factor drives every board card — opponents, stock,
+  // discard, hand and the tray — keeping proportions; the vertical reflow below (LSd y
+  // overrides + tabletSeat) opens the band for the tray. One knob to tune the scale.
+  const T_BOARD_SCALE = tabletLandscape ? 0.80 : 1;
+  const lsFixedCardW = Math.round(handCardSize(MAX_HAND_CARDS, lsAvail, (frameH * LS.hand.h) / CARD_ASPECT).cardW * T_BOARD_SCALE);
   const lsCardW = lsFixedCardW;                 // unified board card width
+  // Tablet landscape: the scratch tray is built from portrait sizing (small cap); match
+  // its cards to the board's card size instead.
+  if (tabletLandscape) {
+    trayCardW = lsCardW; // tray cards match the hand card graphics
+    trayStep = Math.max(12, Math.round(trayCardW * 0.52));
+  }
   const lsCount = Math.max(1, hand.length);
   const lsFlat = lsFixedCardW * lsCount;
   // Cards always FAN at a constant overlap (LS_FAN), so a hand looks the same whether you hold 9 or
@@ -1285,11 +1297,20 @@ export default function TableScreen({ onReplayIntro }) {
   // beyond the card (half on each side) — the one knob to widen/narrow the backdrops.
   const T_SEAT_MARGIN = 89;
   const tSeatW = Math.round(lsCardW + T_SEAT_MARGIN);
-  const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + 56);
-  const tSeatY = Math.round(frameH * 0.155);
+  const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + 36);
+  // Seat row Y is FIXED here (no longer recomputed from the stock/discard position), so
+  // the center cluster can be nudged independently without the seats tracking it. This
+  // fraction is the one knob for the seat row vertical position.
+  const tSeatY = Math.round(frameH * 0.1258);
   const tSeatGap = Math.round((frameW - 3 * tSeatW) / 4); // equal gaps == equal outer margins ⇒ middle seat centered
   const tSeatLeft = { sawyer: tSeatGap, parker: 2 * tSeatGap + tSeatW, emerson: 3 * tSeatGap + 2 * tSeatW };
   const tabletSeat = (k) => ({ position: 'absolute', left: tSeatLeft[k], top: tSeatY, width: tSeatW, height: tSeatH });
+  // Scratch-tray band: a full hand-card-height box. Its top is FIXED (decoupled from the
+  // center cluster) so nudging the center doesn't move the tray. T_TRAY_FRAC is the knob
+  // that positions the scratch band; 0.610 is the approved spot.
+  const T_TRAY_FRAC = 0.610;
+  const tTrayH = Math.round(lsCardW * CARD_ASPECT) + 28;
+  const tTrayTop = Math.round(frameH * T_TRAY_FRAC);
   // Dealer "D" badge size — a fixed fraction of the frame (NOT the card size), so
   // it stays constant regardless of card-size changes. Shared by the human's badge
   // on the table and the opponents' badges in their panels.
@@ -1726,7 +1747,7 @@ export default function TableScreen({ onReplayIntro }) {
   );
 
   const shelfBlock = (useAside || laidMelds.length > 0) ? (
-    <Animated.View style={[styles.trayRow, { minHeight: TRAY_RESERVE }, useAside ? trayStyle : styles.trayRowLaid]}>
+    <Animated.View style={[styles.trayRow, { minHeight: tabletLandscape ? Math.round(lsCardW * CARD_ASPECT) + 16 : TRAY_RESERVE }, tabletLandscape && { alignSelf: 'stretch' }, useAside ? trayStyle : styles.trayRowLaid]}>
       {useAside ? (
         handAside.length ? (
           <View ref={trayRowRef} onLayout={measureTrayRow} style={styles.trayRowInner}>
@@ -1756,7 +1777,7 @@ export default function TableScreen({ onReplayIntro }) {
             ))}
           </View>
         ) : (
-          <Text style={[styles.trayHint, { color: theme.inkSoft }]}>Lift a card up here — drop it on a stack to join it, or on empty space to start one</Text>
+          <Text style={[styles.trayHint, tabletLandscape && { fontSize: lsMsgFont }, { color: theme.inkSoft }]}>Lift a card up here — drop it on a stack to join it, or on empty space to start one</Text>
         )
       ) : trayLaidShelf}
     </Animated.View>
@@ -2060,6 +2081,15 @@ export default function TableScreen({ onReplayIntro }) {
       {/* Set-aside tray (portrait): a shelf just above the hand. Folded uses it in the
           bottom half instead. */}
       {!isLandscape && !folded ? shelfBlock : null}
+
+      {/* Tablet landscape: the set-aside tray, in its own band just above the hand
+          (same shelf component as portrait). The board was scaled down to open this
+          room. */}
+      {tabletLandscape && shelfBlock ? (
+        <View style={{ position: 'absolute', left: frameW * 0.03, top: tTrayTop, width: frameW * 0.94, height: tTrayH, alignItems: 'stretch', justifyContent: 'center', zIndex: 5 }}>
+          {shelfBlock}
+        </View>
+      ) : null}
 
       {/* Your hand. When you've slid, your hand is empty — so use that space to
           show the melds you laid down, sized to fit, rather than cramming them
