@@ -108,7 +108,7 @@ export default function MenuContent({
         <P>A wild card — the round's wild rank, or a joker — can stand in for any card in a set or run.</P>
 
         <H>Sliding out</H>
-        <P>When every card in your hand forms melds, you slide: lay your whole hand down — one final discard is required. The first player to slide ends the round; everyone else gets one last turn, and on it you can lay down any complete melds you have to cut your losses.</P>
+        <P>When every card in your hand forms melds, you slide: lay your whole hand down — one final discard is required. The first player to slide ends the round — you'll see their name banner turn red — and everyone else gets one last turn, on which you can lay down any complete melds you have to cut your losses.</P>
 
         <H>Scoring</H>
         <P>At the end of a round, the cards left in your hand count against you:</P>

@@ -559,9 +559,9 @@ function ScoresOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0,
   const sizeStyle = maxH ? (fixed ? { height: maxH } : { maxHeight: maxH }) : null;
   const R = (v) => Math.round(v * uik);
   const bigTitle = tablet ? { fontSize: R(28) } : null;
-  const bigSub = tablet ? { fontSize: R(16), marginBottom: R(18) } : null;
-  const bigName = tablet ? { fontSize: R(20) } : null;
-  const bigTotal = tablet ? { fontSize: R(21) } : null;
+  const bigSub = tablet ? { fontSize: R(22), marginBottom: R(18) } : null;
+  const bigName = tablet ? { fontSize: R(22) } : null;
+  const bigTotal = tablet ? { fontSize: R(22) } : null;
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <Pressable style={[styles.overlay, { backgroundColor: theme.overlay }]} onPress={onClose}>
@@ -596,13 +596,13 @@ function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0,
   const sizeStyle = maxH ? (fixed ? { height: maxH } : { maxHeight: maxH }) : null;
   const R = (v) => Math.round(v * uik);
   const bigTitle = tablet ? { fontSize: R(28) } : null;
-  const bigSub = tablet ? { fontSize: R(16), marginBottom: R(18) } : null;
-  const bigIdx = tablet ? { fontSize: R(20), width: R(30) } : null;
-  const bigChip = tablet ? { width: R(40), height: R(40), borderRadius: 10 } : null;
-  const bigWild = tablet ? { fontSize: R(19) } : null;
-  const bigDeal = tablet ? { fontSize: R(17) } : null;
-  const bigMult = tablet ? { fontSize: R(17), width: R(42) } : null;
-  const bigStatus = tablet ? { fontSize: R(16), width: R(40) } : null;
+  const bigSub = tablet ? { fontSize: R(22), marginBottom: R(18) } : null;
+  const bigIdx = tablet ? { fontSize: R(22), width: R(34) } : null;
+  const bigChip = tablet ? { width: R(46), height: R(46), borderRadius: 11 } : null;
+  const bigWild = tablet ? { fontSize: R(22) } : null;
+  const bigDeal = tablet ? { fontSize: R(22) } : null;
+  const bigMult = tablet ? { fontSize: R(22), width: R(48) } : null;
+  const bigStatus = tablet ? { fontSize: R(22), width: R(58) } : null;
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <View style={[styles.overlay, { backgroundColor: theme.overlay }]}>
@@ -638,7 +638,7 @@ function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0,
                   <Text style={[styles.roundMult, bigMult, { color: rd.mult > 1 ? theme.accent : theme.inkSoft }]}>
                     {rd.mult > 1 ? `×${rd.mult}` : ''}
                   </Text>
-                  <Text style={[styles.roundStatus, bigStatus, { color: isCurrent ? theme.accent : theme.inkSoft }]}>
+                  <Text numberOfLines={1} style={[styles.roundStatus, bigStatus, { color: isCurrent ? theme.accent : theme.inkSoft }]}>
                     {done ? '✓' : isCurrent ? 'now' : ''}
                   </Text>
                 </View>
@@ -1434,8 +1434,10 @@ export default function TableScreen({ onReplayIntro }) {
   const lsHudFontK = tabletLandscape ? 1.4 : 1;
   const lsWildLabelK = tabletLandscape ? 2.0 : 1;
   const lsScoreFont = Math.round(frameH * LSd.score.h * 0.3 * lsHudFontK * tBoardFit);
-  const lsWildRankFont = Math.round(frameH * LSd.wild.h * 0.40 * lsHudFontK * tBoardFit);
-  const lsWildLabelFont = Math.max(8, Math.round(frameH * LSd.wild.h * 0.15 * lsWildLabelK * tBoardFit));
+  const lsWildLabelFont = Math.max(8, Math.round(frameH * LSd.wild.h * 0.22 * lsWildLabelK * tBoardFit));
+  // The wild rank sits a touch above the WILD label size; its heavier weight (Black) and the
+  // +3 make the number read clearly without the oversized look. (±1 here to fine-tune.)
+  const lsWildRankFont = lsWildLabelFont + 3;
   // Tablet: the message + "Slide" button text reads a touch small, so nudge both up.
   const tBtnTextK = tabletLandscape ? 1.25 : 1;
   const lsMsgFont = Math.max(12, Math.round(frameH * LSd.message.h * 0.2 * tBtnTextK * tBoardFit));
