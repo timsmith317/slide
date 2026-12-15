@@ -385,7 +385,7 @@ function DealerBadge({ theme, style, size }) {
   );
 }
 
-function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, compact, fill, cardW, nameSize, dealerSize, maxPanelW }) {
+function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, compact, fill, cardW, nameSize, dealerSize, maxPanelW, dealerBadgeStyle }) {
   // Border WIDTH is constant so the panel never changes size between turns; the
   // active turn shows an accent border. The dealer is marked with the D chip.
   const borderColor = isTurn ? theme.accent : theme.line;
@@ -408,7 +408,7 @@ function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, comp
         { borderColor, backgroundColor: theme.card },
       ]}
     >
-      {isDealer ? <DealerBadge theme={theme} style={styles.dealerBadgeOpp} size={dealerSize || (fill ? Math.round(dCardW * 0.47) : undefined)} /> : null}
+      {isDealer ? <DealerBadge theme={theme} style={dealerBadgeStyle || styles.dealerBadgeOpp} size={dealerSize || (fill ? Math.round(dCardW * 0.47) : undefined)} /> : null}
       {player.slid ? (
         // A slid player gets the solid crimson name band — the single, clear
         // "this player went out" signal (no separate badge).
@@ -550,26 +550,31 @@ function ResultOverlay({ state, theme, onDismiss, shift = 0, shiftY = 0 }) {
 }
 
 // Tap-the-SCORE standings, available any time.
-function ScoresOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0, cardW = 0, fixed = false }) {
+function ScoresOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0, cardW = 0, fixed = false, tablet = false, uik = 1 }) {
   const standings = G.standings(state);
   // Fixed identical size on the short landscape screen; content-sized (capped) in
   // the tall orientations so a 4-row card doesn't balloon into empty space.
   const sizeStyle = maxH ? (fixed ? { height: maxH } : { maxHeight: maxH }) : null;
+  const R = (v) => Math.round(v * uik);
+  const bigTitle = tablet ? { fontSize: R(28) } : null;
+  const bigSub = tablet ? { fontSize: R(16), marginBottom: R(18) } : null;
+  const bigName = tablet ? { fontSize: R(20) } : null;
+  const bigTotal = tablet ? { fontSize: R(21) } : null;
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <Pressable style={[styles.overlay, { backgroundColor: theme.overlay }]} onPress={onClose}>
-        <Pressable style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, sizeStyle, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
-          <Text style={[styles.resultTitle, { color: theme.ink }]}>Scores</Text>
-          <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
+        <Pressable style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, sizeStyle, tablet && { padding: 22 }, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
+          <Text style={[styles.resultTitle, bigTitle, { color: theme.ink }]}>Scores</Text>
+          <Text style={[styles.resultSub, bigSub, { color: theme.inkSoft }]}>
             Through round {state.round} of 12 — low score wins
           </Text>
           <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 2 }} showsVerticalScrollIndicator={false}>
             {standings.map((s, i) => (
-              <View key={i} style={[styles.resultRow, { borderColor: theme.line }]}>
-                <Text style={[styles.resultName, { color: theme.ink }]} numberOfLines={1}>
+              <View key={i} style={[styles.resultRow, tablet && { paddingVertical: 14 }, { borderColor: theme.line }]}>
+                <Text style={[styles.resultName, bigName, { color: theme.ink }]} numberOfLines={1}>
                   {i === 0 ? '★ ' : ''}{s.name}
                 </Text>
-                <Text style={[styles.resultTotal, { color: theme.ink }]}>{s.total}</Text>
+                <Text style={[styles.resultTotal, bigTotal, { color: theme.ink }]}>{s.total}</Text>
               </View>
             ))}
           </ScrollView>
@@ -582,19 +587,28 @@ function ScoresOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0,
 // The full 12-round schedule of wilds, deal sizes, and multipliers. Reachable
 // any time by tapping the WILD chip. Finished rounds are dimmed; the current
 // round is highlighted.
-function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0, cardW = 0, fixed = false }) {
+function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0, cardW = 0, fixed = false, tablet = false, uik = 1 }) {
   const cur = state.round;
   // Fixed identical size on the short landscape screen; content-sized (capped) in
   // the tall orientations so the schedule shows without a forced-tall card.
   const sizeStyle = maxH ? (fixed ? { height: maxH } : { maxHeight: maxH }) : null;
+  const R = (v) => Math.round(v * uik);
+  const bigTitle = tablet ? { fontSize: R(28) } : null;
+  const bigSub = tablet ? { fontSize: R(16), marginBottom: R(18) } : null;
+  const bigIdx = tablet ? { fontSize: R(20), width: R(30) } : null;
+  const bigChip = tablet ? { width: R(40), height: R(40), borderRadius: 10 } : null;
+  const bigWild = tablet ? { fontSize: R(19) } : null;
+  const bigDeal = tablet ? { fontSize: R(17) } : null;
+  const bigMult = tablet ? { fontSize: R(17), width: R(42) } : null;
+  const bigStatus = tablet ? { fontSize: R(16), width: R(40) } : null;
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onClose}>
       <View style={[styles.overlay, { backgroundColor: theme.overlay }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, sizeStyle, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
+        <View style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, sizeStyle, tablet && { padding: 22 }, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
           <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 4 }} showsVerticalScrollIndicator={false}>
-            <Text style={[styles.resultTitle, { color: theme.ink }]}>Rounds &amp; Wilds</Text>
-            <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
+            <Text style={[styles.resultTitle, bigTitle, { color: theme.ink }]}>Rounds &amp; Wilds</Text>
+            <Text style={[styles.resultSub, bigSub, { color: theme.inkSoft }]}>
               The wild rank changes every round · jokers are always wild
             </Text>
             {ROUNDS.map((rd) => {
@@ -607,21 +621,22 @@ function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0,
                   key={rd.round}
                   style={[
                     styles.roundRow,
+                    tablet && { paddingVertical: 11, gap: 14 },
                     isCurrent
                       ? { backgroundColor: alpha(ACCENT, 8), borderColor: theme.accent, borderWidth: 1.5 }
                       : { borderColor: theme.line, borderWidth: 1 },
                     done && { opacity: 0.5 },
                   ]}
                 >
-                  <Text style={[styles.roundIdx, { color: fg }]}>{rd.round}</Text>
-                  <View style={[styles.roundWildChip, { borderColor: chipColor }]}>
-                    <Text style={[styles.roundWildText, { color: chipColor }]}>{rd.wild}</Text>
+                  <Text style={[styles.roundIdx, bigIdx, { color: fg }]}>{rd.round}</Text>
+                  <View style={[styles.roundWildChip, bigChip, { borderColor: chipColor }]}>
+                    <Text style={[styles.roundWildText, bigWild, { color: chipColor }]}>{rd.wild}</Text>
                   </View>
-                  <Text style={[styles.roundDeal, { color: fg }]}>{rd.deal} cards</Text>
-                  <Text style={[styles.roundMult, { color: rd.mult > 1 ? theme.accent : theme.inkSoft }]}>
+                  <Text style={[styles.roundDeal, bigDeal, { color: fg }]}>{rd.deal} cards</Text>
+                  <Text style={[styles.roundMult, bigMult, { color: rd.mult > 1 ? theme.accent : theme.inkSoft }]}>
                     {rd.mult > 1 ? `×${rd.mult}` : ''}
                   </Text>
-                  <Text style={[styles.roundStatus, { color: isCurrent ? theme.accent : theme.inkSoft }]}>
+                  <Text style={[styles.roundStatus, bigStatus, { color: isCurrent ? theme.accent : theme.inkSoft }]}>
                     {done ? '✓' : isCurrent ? 'now' : ''}
                   </Text>
                 </View>
@@ -1224,15 +1239,36 @@ export default function TableScreen({ onReplayIntro }) {
   // button read oversized, so shrink those. Everything else inherits the shared LS
   // fractions (Duo landscape unchanged). The opponent SEATS are positioned/sized
   // explicitly for tablet below (see tabletSeat), so they are NOT overridden here.
+  // Tablet: scale the whole HUD top line (logo, WILD/SCORE buttons, Round) down a touch
+  // more than the board, since the HUD boxes are frame-proportional and didn't carry the
+  // board reduction. tScaleBox shrinks each HUD box's backdrop (width AND height, centered)
+  // and the fonts + hamburger pick up tHudK below, so the whole top line scales as a unit.
+  const tHudK = tabletLandscape ? 0.80 : 1;
+  const tScaleBox = (b) => ({ ...b, x: b.x + (b.w / 2) * (1 - tHudK), y: b.y + (b.h / 2) * (1 - tHudK), w: b.w * tHudK, h: b.h * tHudK });
+  // Slim a HUD box by `px`, keeping its center (Wild/Score buttons trimmed per request).
+  const narrowPx = (b, px) => ({ ...b, x: b.x + (px / 2) / frameW, w: b.w - px / frameW });
+  // HUD width knobs: each of Wild/Score is trimmed T_HUD_BTN_NARROW_PX, then the two are
+  // pulled toward Round (frame center) so the whole HUD card is T_HUD_NARROW_PX narrower.
+  // The logo and hamburger stay put.
+  const T_HUD_BTN_NARROW_PX = 10;
+  const T_HUD_NARROW_PX = 100; // total Wild↔Score span pulled in (~50px per button toward center)
+  let tWildBox = tabletLandscape ? narrowPx(tScaleBox(LS.wild), T_HUD_BTN_NARROW_PX) : LS.wild;
+  let tScoreBox = tabletLandscape ? narrowPx(tScaleBox(LS.score), T_HUD_BTN_NARROW_PX) : LS.score;
+  if (tabletLandscape) {
+    const wC = tWildBox.x + tWildBox.w / 2, sC = tScoreBox.x + tScoreBox.w / 2;
+    const sx = (sC - wC) > 0 ? 1 - (T_HUD_NARROW_PX / frameW) / (sC - wC) : 1;
+    const narrowX = (b) => { const c = b.x + b.w / 2; return { ...b, x: (0.5 + (c - 0.5) * sx) - b.w / 2 }; };
+    tWildBox = narrowX(tWildBox); tScoreBox = narrowX(tScoreBox);
+  }
   const LSd = tabletLandscape
     ? {
         ...LS,
-        // Action button matches the message box width and mirrors it on the right, both
-        // narrowed by ~30px (0.26->0.238 of a 1344pt frame). Symmetric about 0.50:
-        // message 0.03-0.268, action 0.732-0.97. Moved UP (y 0.45) with the rest of the
-        // board so the scratch tray + hand fit in the lower third.
-        // Vertical reflow for the tray: pull the center (stock/discard) up and shorten
-        // it, move the hand DOWN + shorter, opening a band (~0.60-0.80) for the tray.
+        logo:  tScaleBox(LS.logo),
+        wild:  tWildBox,
+        round: tScaleBox(LS.round),
+        score: tScoreBox,
+        // Action mirrors the message box on the right (both ~0.238 wide). Board pulled UP
+        // (y~0.44) so the scratch tray + hand fit the lower third.
         table:   { ...LS.table,   y: 0.386, h: 0.19 },
         message: { ...LS.message, x: 0.0712, y: 0.436, w: 0.238, h: 0.09 },
         action:  { ...LS.action,  x: 0.6908, y: 0.436, w: 0.238, h: 0.08 },
@@ -1266,7 +1302,13 @@ export default function TableScreen({ onReplayIntro }) {
   // above the hand like portrait. One factor drives every board card — opponents, stock,
   // discard, hand and the tray — keeping proportions; the vertical reflow below (LSd y
   // overrides + tabletSeat) opens the band for the tray. One knob to tune the scale.
-  const T_BOARD_SCALE = tabletLandscape ? 0.80 : 1;
+  // tBoardFit scales the whole tablet board down on smaller iPads so it fits their shorter
+  // frames: 1.0 on the Pro 13" (frameH 978) and ~0.85 on the mini (frameH ~698) — a ~15%
+  // reduction there — with the Air in between. One frame-relative factor applied to the card
+  // scale AND the landscape fonts so everything shrinks together. The 0.525 sets how hard
+  // smaller screens shrink (0.7 → ~20% on the mini, 0.525 → ~15%). Pro's v2 tuning stays 1.0.
+  const tBoardFit = tabletLandscape ? Math.min(1, 1 - 0.525 * (1 - frameH / 978)) : 1;
+  const T_BOARD_SCALE = tabletLandscape ? 0.80 * tBoardFit : 1;
   const lsFixedCardW = Math.round(handCardSize(MAX_HAND_CARDS, lsAvail, (frameH * LS.hand.h) / CARD_ASPECT).cardW * T_BOARD_SCALE);
   const lsCardW = lsFixedCardW;                 // unified board card width
   // Tablet landscape: the scratch tray is built from portrait sizing (small cap); match
@@ -1295,9 +1337,26 @@ export default function TableScreen({ onReplayIntro }) {
   // width so the middle seat (Parker) centers on the board axis (frameW/2), aligning with
   // the Round label and the stock/discard cluster. T_SEAT_MARGIN is the backdrop width
   // beyond the card (half on each side) — the one knob to widen/narrow the backdrops.
-  const T_SEAT_MARGIN = 89;
+  // tUIK scales the fixed-pixel tablet values (dialed on the iPad Pro 13", frameH 978) by
+  // the current frame height, so they shrink proportionally on smaller iPads (~0.71 on the
+  // mini, ~0.78 on the Air) and stay 1.0 on the Pro. The fraction-based layout and the
+  // frameH-derived fonts already scale on their own; this is only for the hardcoded px.
+  const tUIK = tabletLandscape ? frameH / 978 : 1;
+  // Tablet HUD backing card: a tight, concentric offset of the Wild/Score buttons — the
+  // same rounded-rectangle shape, inflated by T_HUD_PAD px evenly on every side, with a
+  // corner radius of (button radius + pad) so the card's corners parallel the buttons'.
+  // The two knobs: T_HUD_PAD = even gap between button edge and card; T_HUD_BTN_RADIUS
+  // matches lsBtnBox/lsWild borderRadius. The Duo keeps its original fixed card (see render).
+  const T_HUD_PAD = 3;
+  const T_HUD_BTN_RADIUS = 10;
+  const hudBdLeft = frameW * LSd.wild.x - T_HUD_PAD;
+  const hudBdTop = frameH * LSd.wild.y - T_HUD_PAD;
+  const hudBdW = frameW * (LSd.score.x + LSd.score.w - LSd.wild.x) + 2 * T_HUD_PAD;
+  const hudBdH = frameH * LSd.wild.h + 2 * T_HUD_PAD;
+  const hudBdRadius = T_HUD_BTN_RADIUS + T_HUD_PAD;
+  const T_SEAT_MARGIN = Math.round(89 * tUIK);
   const tSeatW = Math.round(lsCardW + T_SEAT_MARGIN);
-  const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + 36);
+  const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + Math.round(36 * tUIK));
   // Seat row Y is FIXED here (no longer recomputed from the stock/discard position), so
   // the center cluster can be nudged independently without the seats tracking it. This
   // fraction is the one knob for the seat row vertical position.
@@ -1308,9 +1367,19 @@ export default function TableScreen({ onReplayIntro }) {
   // Scratch-tray band: a full hand-card-height box. Its top is FIXED (decoupled from the
   // center cluster) so nudging the center doesn't move the tray. T_TRAY_FRAC is the knob
   // that positions the scratch band; 0.610 is the approved spot.
-  const T_TRAY_FRAC = 0.610;
-  const tTrayH = Math.round(lsCardW * CARD_ASPECT) + 28;
+  const T_TRAY_FRAC = 0.6161;
+  const tTrayH = Math.round(lsCardW * CARD_ASPECT) + Math.round(28 * tUIK);
   const tTrayTop = Math.round(frameH * T_TRAY_FRAC);
+  // Tablet menu panel: a compact CENTERED modal (the margin-stretch panel fills the huge
+  // iPad screen). Its left edge sits at the CENTER of Sawyer's seat box and its right edge
+  // at the center of Emerson's (symmetric, since the seats are). T_MENU_H_FRAC is the
+  // height knob; the ✕/‹ controls sit at the panel's own top-right corner.
+  const T_MENU_H_FRAC = 0.58;
+  const tMenuLeft = Math.round(tSeatGap + tSeatW / 2);
+  const tMenuW = Math.round(2 * tSeatGap + 2 * tSeatW);
+  const tMenuH = Math.round(frameH * T_MENU_H_FRAC);
+  const tMenuTop = Math.round((frameH - tMenuH) / 2);
+  const tMenuRightInset = frameW - (tMenuLeft + tMenuW); // for placing ✕/‹ at the panel's right edge
   // Dealer "D" badge size — a fixed fraction of the frame (NOT the card size), so
   // it stays constant regardless of card-size changes. Shared by the human's badge
   // on the table and the opponents' badges in their panels.
@@ -1329,19 +1398,20 @@ export default function TableScreen({ onReplayIntro }) {
   const lsSlotLabel = Math.max(8, Math.min(Math.round(lsCardW * lsSlotCapK), lsSlotFit));
   const lsSlotLabelStyle = { fontSize: lsSlotLabel, lineHeight: Math.round(lsSlotLabel * 1.2), letterSpacing: 0.5, textAlign: 'center' };
   // Header + control fonts, each from its own box height.
-  const lsLogoFont = Math.round(frameH * LS.logo.h * 0.9);
-  const lsRoundFont = Math.round(frameH * LS.round.h * 0.5);
+  const lsLogoFont = Math.round(frameH * LSd.logo.h * 0.9 * tBoardFit);
+  const lsRoundFont = Math.round(frameH * LSd.round.h * 0.5 * tBoardFit);
   // Tablet: the Score label + Wild number read too small on the big screen — bump those
   // by 1.4; the "WILD" word needs more, so it gets its own 2.0 factor (rank stays 1.4).
+  // All landscape fonts also carry tBoardFit so they shrink with the board on smaller iPads.
   const lsHudFontK = tabletLandscape ? 1.4 : 1;
   const lsWildLabelK = tabletLandscape ? 2.0 : 1;
-  const lsScoreFont = Math.round(frameH * LS.score.h * 0.3 * lsHudFontK);
-  const lsWildRankFont = Math.round(frameH * LS.wild.h * 0.40 * lsHudFontK);
-  const lsWildLabelFont = Math.max(8, Math.round(frameH * LS.wild.h * 0.15 * lsWildLabelK));
+  const lsScoreFont = Math.round(frameH * LSd.score.h * 0.3 * lsHudFontK * tBoardFit);
+  const lsWildRankFont = Math.round(frameH * LSd.wild.h * 0.40 * lsHudFontK * tBoardFit);
+  const lsWildLabelFont = Math.max(8, Math.round(frameH * LSd.wild.h * 0.15 * lsWildLabelK * tBoardFit));
   // Tablet: the message + "Slide" button text reads a touch small, so nudge both up.
   const tBtnTextK = tabletLandscape ? 1.25 : 1;
-  const lsMsgFont = Math.max(12, Math.round(frameH * LSd.message.h * 0.2 * tBtnTextK));
-  const lsActionFont = Math.max(13, Math.round(frameH * LSd.action.h * 0.3 * tBtnTextK));
+  const lsMsgFont = Math.max(12, Math.round(frameH * LSd.message.h * 0.2 * tBtnTextK * tBoardFit));
+  const lsActionFont = Math.max(13, Math.round(frameH * LSd.action.h * 0.3 * tBtnTextK * tBoardFit));
   // Portrait HUD sizing — match landscape exactly. Landscape sizes its HUD from the
   // landscape frame height, which is the device's short side (= this portrait window
   // WIDTH) minus the landscape safe-area. Deriving it here renders the portrait Wild,
@@ -1393,9 +1463,13 @@ export default function TableScreen({ onReplayIntro }) {
   // on-screen HUD-row placement (right edge at Emerson's card edge), same as the cover
   // screen. The ✕/‹ stack below inherits lsHamTop/lsHamRight.
   const innerSideBand = innerOpenLandscape && insets.right > 8;
-  // Tablet hamburger is 1.5x bigger (see <Hamburger scale> + padding in render), so its
-  // box is taller — center THAT height on the HUD band, and space the ✕/‹ strip to it.
-  const lsHamBtnH = tabletLandscape ? 53 : LS_MENU_BTN_H;
+  // Tablet: the hamburger (and the menu ✕/‹ controls) boundary is a square sized off the
+  // SLIDE logo text height (× T_HAM_K), so the whole top line reads at one size. tHamScale
+  // fits the bar-glyph inside that box; tCtrlBtn is the shared box used by all three controls.
+  const T_HAM_K = 1.2;
+  const lsHamBtnH = tabletLandscape ? Math.round(lsLogoFont * T_HAM_K) : LS_MENU_BTN_H;
+  const tHamScale = tabletLandscape ? lsHamBtnH / 40 : 1;
+  const tCtrlBtn = { width: lsHamBtnH, height: lsHamBtnH, paddingHorizontal: 0, paddingVertical: 0, alignItems: 'center', justifyContent: 'center', borderRadius: Math.round(lsHamBtnH * 0.3) };
   const lsHamTop = innerSideBand
     ? insets.top + LS_INNER_HAM_TOP
     : frameH * LS_MENU_TOP - lsHamBtnH / 2;
@@ -1867,8 +1941,14 @@ export default function TableScreen({ onReplayIntro }) {
           unit at the top. Everything below spaces evenly down to the footer. */}
       {isLandscape ? (
         <>
-          {/* Unified backing card behind Wild / Round / Score (matches portrait). */}
-          <View style={{ position: 'absolute', left: frameW * 0.22, top: frameH * 0.0135, width: frameW * 0.56, height: frameH * 0.088, backgroundColor: theme.card, borderColor: theme.line, borderWidth: 1, borderRadius: Math.round(frameH * 0.02) }} />
+          {/* Unified backing card behind Wild / Round / Score (matches portrait). On a tablet
+              it's computed to wrap the scaled buttons with even padding; the Duo keeps the
+              original fixed card. */}
+          {tabletLandscape ? (
+            <View style={{ position: 'absolute', left: hudBdLeft, top: hudBdTop, width: hudBdW, height: hudBdH, backgroundColor: theme.card, borderColor: theme.line, borderWidth: 1, borderRadius: hudBdRadius }} />
+          ) : (
+            <View style={{ position: 'absolute', left: frameW * 0.22, top: frameH * 0.0135, width: frameW * 0.56, height: frameH * 0.088, backgroundColor: theme.card, borderColor: theme.line, borderWidth: 1, borderRadius: Math.round(frameH * 0.02) }} />
+          )}
           {/* Header + Parker, each positioned absolutely by the LS layout map. */}
           <View style={[lsBox('logo'), styles.lsCenterBox]}>
             <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.wordmark, { fontSize: lsLogoFont, color: theme.ink }]}>
@@ -1904,9 +1984,9 @@ export default function TableScreen({ onReplayIntro }) {
           <Pressable
             onPress={() => setMenuOpen((o) => !o)}
             hitSlop={10}
-            style={[styles.menuBtn, tabletLandscape && { paddingHorizontal: 18, paddingVertical: 15, borderRadius: 16 }, { position: 'absolute', top: lsHamTop, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
+            style={[styles.menuBtn, tabletLandscape && tCtrlBtn, { position: 'absolute', top: lsHamTop, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
           >
-            <Hamburger color={theme.ink} scale={tabletLandscape ? 1.5 : 1} />
+            <Hamburger color={theme.ink} scale={tabletLandscape ? tHamScale : 1} />
           </Pressable>
 
           {oppMid ? (
@@ -1921,6 +2001,7 @@ export default function TableScreen({ onReplayIntro }) {
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
                 maxPanelW={tabletLandscape ? tSeatW : undefined}
+                dealerBadgeStyle={tabletLandscape ? [styles.dealerBadgeOpp, { top: -13, right: -18 }] : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppMid.seat)}
               />
@@ -2008,6 +2089,7 @@ export default function TableScreen({ onReplayIntro }) {
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
                 maxPanelW={tabletLandscape ? tSeatW : undefined}
+                dealerBadgeStyle={tabletLandscape ? [styles.dealerBadgeOpp, { top: -13, right: -18 }] : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppLeft.seat)}
               />
@@ -2025,6 +2107,7 @@ export default function TableScreen({ onReplayIntro }) {
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
                 maxPanelW={tabletLandscape ? tSeatW : undefined}
+                dealerBadgeStyle={tabletLandscape ? [styles.dealerBadgeOpp, { top: -13, right: -18 }] : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppRight.seat)}
               />
@@ -2113,12 +2196,15 @@ export default function TableScreen({ onReplayIntro }) {
           {/* Transparent catcher — still dismisses on an outside tap, but no grey dim, so the
               panel reads as floating over the board (its shadow does the lifting). */}
           <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent', zIndex: 45 }]} />
-          <View style={[styles.lsMenuPanel, {
-            left: frameW * LS_PANEL_MH - lsPanelDX, right: frameW * LS_PANEL_MH + lsPanelDX,
-            top: frameH * LS_PANEL_MV + lsPanelDY + lsPanelTopDrop, bottom: frameH * LS_PANEL_MV - lsPanelDY,
+          <View style={[styles.lsMenuPanel, tabletLandscape
+            ? { left: tMenuLeft, top: tMenuTop, width: tMenuW, height: tMenuH, paddingHorizontal: 22, paddingTop: 18, paddingBottom: 18 }
+            : {
+                left: frameW * LS_PANEL_MH - lsPanelDX, right: frameW * LS_PANEL_MH + lsPanelDX,
+                top: frameH * LS_PANEL_MV + lsPanelDY + lsPanelTopDrop, bottom: frameH * LS_PANEL_MV - lsPanelDY,
+              }, {
             backgroundColor: theme.paper, borderColor: theme.line,
           }]}>
-            <Text style={[styles.lsMenuTitle, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : menuView === 'stats' ? 'Stats' : menuView === 'how' ? 'How to Play' : 'Menu'}</Text>
+            <Text style={[styles.lsMenuTitle, tabletLandscape && { fontSize: Math.round(24 * tUIK), paddingBottom: 10 }, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : menuView === 'stats' ? 'Stats' : menuView === 'how' ? 'How to Play' : 'Menu'}</Text>
             {/* flex wrapper bounds the body to the panel height so long views (Stats, Settings) scroll instead of spilling */}
             <View style={{ flex: 1, minHeight: 0 }}>
               <MenuContent
@@ -2128,23 +2214,25 @@ export default function TableScreen({ onReplayIntro }) {
                 randomizeOrder={randomizeOrder} setRandomizeOrder={setRandomizeOrder}
                 onNewGame={startNewGame} onReplayIntro={onReplayIntro}
                 history={game.history} onResetStats={game.resetStats}
-                onClose={() => setMenuOpen(false)} availW={lsPanelInnerW}
+                onClose={() => setMenuOpen(false)} availW={tabletLandscape ? tMenuW - 44 : lsPanelInnerW}
+                tablet={tabletLandscape} uik={tUIK}
               />
             </View>
           </View>
-          {/* X (close) stacked below the hamburger; ‹ back appears above it in Settings. */}
+          {/* X (close) + ‹ back. On tablet they sit at the compact panel's top-right corner;
+              otherwise they stack below the hamburger in the control strip. */}
           <Pressable
             onPress={() => setMenuOpen(false)} hitSlop={10}
-            style={[styles.menuBtn, { position: 'absolute', top: lsHamTop + lsStripStep, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
+            style={[styles.menuBtn, tabletLandscape && tCtrlBtn, { position: 'absolute', top: tabletLandscape ? tMenuTop + 14 : lsHamTop + lsStripStep, right: tabletLandscape ? tMenuRightInset + 14 : lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
           >
-            <CloseGlyph color={theme.ink} />
+            <CloseGlyph color={theme.ink} scale={tabletLandscape ? tHamScale : 1} />
           </Pressable>
           {menuView !== 'menu' ? (
             <Pressable
               onPress={() => setMenuView('menu')} hitSlop={10}
-              style={[styles.menuBtn, { position: 'absolute', top: lsHamTop + lsStripStep * 2, right: lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
+              style={[styles.menuBtn, tabletLandscape && tCtrlBtn, { position: 'absolute', top: tabletLandscape ? tMenuTop + 14 : lsHamTop + lsStripStep * 2, right: tabletLandscape ? tMenuRightInset + 14 + lsHamBtnH + 10 : lsHamRight, zIndex: 60, borderColor: theme.line, backgroundColor: theme.card }]}
             >
-              <BackGlyph color={theme.ink} />
+              <BackGlyph color={theme.ink} scale={tabletLandscape ? tHamScale : 1} />
             </Pressable>
           ) : null}
         </>
@@ -2167,15 +2255,17 @@ export default function TableScreen({ onReplayIntro }) {
           theme={theme}
           shift={0}
           shiftY={foldOverlayShiftY}
-          maxH={overlayMaxH}
-          cardW={overlayCardW}
+          maxH={tabletLandscape ? tMenuH : overlayMaxH}
+          cardW={tabletLandscape ? tMenuW : overlayCardW}
           fixed={overlayFixed}
+          tablet={tabletLandscape}
+          uik={tUIK}
           onClose={() => setShowScores(false)}
         />
       ) : null}
 
       {showRounds ? (
-        <RoundsOverlay state={state} theme={theme} shift={0} shiftY={foldOverlayShiftY} maxH={overlayMaxH} cardW={overlayCardW} fixed={overlayFixed} onClose={() => setShowRounds(false)} />
+        <RoundsOverlay state={state} theme={theme} shift={0} shiftY={foldOverlayShiftY} maxH={tabletLandscape ? tMenuH : overlayMaxH} cardW={tabletLandscape ? tMenuW : overlayCardW} fixed={overlayFixed} tablet={tabletLandscape} uik={tUIK} onClose={() => setShowRounds(false)} />
       ) : null}
 
       {pendingDiscard != null ? (

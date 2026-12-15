@@ -23,8 +23,9 @@ const PLAYER_TAG_W = 96; // room for the player label so it never wraps
 export default function MenuContent({
   view, setView, theme, mode, setMode, cardBack, setCardBack,
   playerNames, setPlayerNames, randomizeOrder, setRandomizeOrder,
-  onNewGame, onReplayIntro, history, onResetStats, onClose, availW,
+  onNewGame, onReplayIntro, history, onResetStats, onClose, availW, tablet, uik = 1,
 }) {
+  const R = (v) => Math.round(v * uik); // scale tablet-only fixed sizes by the device UI factor
   const gridGap = 10;
   // Reserve a full gap per column (not cols-1) so flexWrap + gap — which can count a
   // trailing gap — never bumps the 6th card back onto a second row.
@@ -50,9 +51,9 @@ export default function MenuContent({
     return (
       <View style={styles.menuList}>
         {rows.map((row) => (
-          <Pressable key={row.key} disabled={!row.live} onPress={row.action} style={[styles.menuRow, { borderColor: theme.line }]}>
-            <Text style={[styles.menuLabel, { color: row.live ? theme.ink : theme.inkSoft }]}>{row.label}</Text>
-            <Text style={[styles.menuChevron, { color: theme.inkSoft }]}>{row.live ? '›' : 'Soon'}</Text>
+          <Pressable key={row.key} disabled={!row.live} onPress={row.action} style={[styles.menuRow, tablet && { paddingVertical: R(24) }, { borderColor: theme.line }]}>
+            <Text style={[styles.menuLabel, tablet && { fontSize: R(22) }, { color: row.live ? theme.ink : theme.inkSoft }]}>{row.label}</Text>
+            <Text style={[styles.menuChevron, tablet && { fontSize: R(20) }, { color: theme.inkSoft }]}>{row.live ? '›' : 'Soon'}</Text>
           </Pressable>
         ))}
       </View>
@@ -60,18 +61,22 @@ export default function MenuContent({
   }
 
   if (view === 'how') {
+    // Tablet: the How-to-Play copy reads small on the big modal, so bump the body text
+    // (scaled by the device UI factor so it's proportional on smaller iPads).
+    const howBig = tablet ? { fontSize: R(18), lineHeight: R(27) } : null;
+    const labelBig = tablet ? { fontSize: R(13) } : null;
     const H = ({ children }) => (
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 18 }]}>{children}</Text>
+      <Text style={[styles.sectionLabel, labelBig, { color: theme.inkSoft, marginTop: 18 }]}>{children}</Text>
     );
     const P = ({ children }) => (
-      <Text style={[styles.howText, { color: theme.ink }]}>{children}</Text>
+      <Text style={[styles.howText, howBig, { color: theme.ink }]}>{children}</Text>
     );
     const LI = ({ children }) => (
-      <Text style={[styles.howItem, { color: theme.ink }]}>•  {children}</Text>
+      <Text style={[styles.howItem, howBig, { color: theme.ink }]}>•  {children}</Text>
     );
     return (
       <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false}>
-        <Text style={[styles.sectionLabel, { color: theme.inkSoft }]}>The goal</Text>
+        <Text style={[styles.sectionLabel, labelBig, { color: theme.inkSoft }]}>The goal</Text>
         <P>SLIDE is a rummy game for you and three opponents, played over 12 rounds. The lowest total score wins — so each round you're trying to shed your cards, not hold them.</P>
 
         <H>Each round</H>

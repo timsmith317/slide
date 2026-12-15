@@ -3,24 +3,27 @@
 // SLIDE — Duo control glyphs, built from bars like the hamburger so they stay
 // crisp and match its weight. X = close/cancel; ‹ chevron = back. Shared by the
 // landscape control strip (TableScreen) and the portrait menu header (MenuOverlay).
+// `scale` grows the whole glyph (e.g. 1.5 to match the enlarged tablet hamburger).
 
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 
-export function CloseGlyph({ color }) {
+export function CloseGlyph({ color, scale = 1 }) {
+  const s = (v) => v * scale;
   return (
-    <View style={styles.glyphBox}>
-      <View style={[styles.glyphBar, { backgroundColor: color, transform: [{ rotate: '45deg' }] }]} />
-      <View style={[styles.glyphBar, { backgroundColor: color, transform: [{ rotate: '-45deg' }] }]} />
+    <View style={[styles.glyphBox, { width: s(20), height: s(18) }]}>
+      <View style={[styles.glyphBar, { backgroundColor: color, width: s(18), height: Math.max(2.2, s(2.2)), transform: [{ rotate: '45deg' }] }]} />
+      <View style={[styles.glyphBar, { backgroundColor: color, width: s(18), height: Math.max(2.2, s(2.2)), transform: [{ rotate: '-45deg' }] }]} />
     </View>
   );
 }
 
-export function BackGlyph({ color }) {
+export function BackGlyph({ color, scale = 1 }) {
+  const s = (v) => v * scale;
   return (
-    <View style={styles.glyphBox}>
-      <View style={[styles.chevBar, { backgroundColor: color, top: 4, transform: [{ rotate: '-45deg' }] }]} />
-      <View style={[styles.chevBar, { backgroundColor: color, bottom: 4, transform: [{ rotate: '45deg' }] }]} />
+    <View style={[styles.glyphBox, { width: s(20), height: s(18) }]}>
+      <View style={[styles.chevBar, { backgroundColor: color, left: s(4), width: s(11), height: Math.max(2.2, s(2.2)), top: s(4), transform: [{ rotate: '-45deg' }] }]} />
+      <View style={[styles.chevBar, { backgroundColor: color, left: s(4), width: s(11), height: Math.max(2.2, s(2.2)), bottom: s(4), transform: [{ rotate: '45deg' }] }]} />
     </View>
   );
 }
