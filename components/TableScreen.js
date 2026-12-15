@@ -1274,7 +1274,7 @@ export default function TableScreen({ onReplayIntro }) {
         table:   { ...LS.table,   y: 0.386, h: 0.19 },
         message: { ...LS.message, x: 0.0712, y: 0.436, w: 0.238, h: 0.09 },
         action:  { ...LS.action,  x: 0.6908, y: 0.436, w: 0.238, h: 0.08 },
-        hand:    { ...LS.hand,    y: 0.80, h: 0.20 },
+        hand:    { ...LS.hand,    y: 0.80 + 10 / frameH, h: 0.20 },
       }
     : LS;
 
