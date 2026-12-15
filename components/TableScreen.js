@@ -385,7 +385,7 @@ function DealerBadge({ theme, style, size }) {
   );
 }
 
-function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, compact, fill, cardW, nameSize, dealerSize, maxPanelW, dealerBadgeStyle }) {
+function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, compact, fill, cardW, nameSize, dealerSize, maxPanelW, dealerBadgeStyle, centerBody = false }) {
   // Border WIDTH is constant so the panel never changes size between turns; the
   // active turn shows an accent border. The dealer is marked with the D chip.
   const borderColor = isTurn ? theme.accent : theme.line;
@@ -404,7 +404,9 @@ function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, comp
         // widening the seat box never widened the visible backdrop, and why the capped
         // panel sat left-aligned (off-center). In fill mode let the panel fill its box up
         // to maxPanelW (the seat width on tablet); default 148 keeps the Duo unchanged.
-        fill && { flex: 0, width: '100%', maxWidth: maxPanelW || 148, height: '100%', paddingVertical: pad, paddingHorizontal: pad, gap: Math.round(pad * 0.6), borderRadius: radius, justifyContent: 'space-between' },
+        // centerBody: match the name→card gap to the bottom padding so the card graphic
+        // sits centered in the space below the name band (tablet). Default keeps the Duo gap.
+        fill && { flex: 0, width: '100%', maxWidth: maxPanelW || 148, height: '100%', paddingVertical: pad, paddingHorizontal: pad, gap: centerBody ? pad : Math.round(pad * 0.6), borderRadius: radius, justifyContent: 'space-between' },
         { borderColor, backgroundColor: theme.card },
       ]}
     >
@@ -1356,7 +1358,11 @@ export default function TableScreen({ onReplayIntro }) {
   const hudBdRadius = T_HUD_BTN_RADIUS + T_HUD_PAD;
   const T_SEAT_MARGIN = Math.round(89 * tUIK);
   const tSeatW = Math.round(lsCardW + T_SEAT_MARGIN);
-  const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + Math.round(36 * tUIK));
+  // Extra seat height. The name band stays flush to the box top (space-between), so this
+  // lands in the card region below it — more room around the playing-card graphic, which
+  // the seats center in that region (centerBody).
+  const T_SEAT_CARD_PAD = 10;
+  const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + Math.round(36 * tUIK)) + T_SEAT_CARD_PAD;
   // Seat row Y is FIXED here (no longer recomputed from the stock/discard position), so
   // the center cluster can be nudged independently without the seats tracking it. This
   // fraction is the one knob for the seat row vertical position.
@@ -2001,6 +2007,7 @@ export default function TableScreen({ onReplayIntro }) {
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
                 maxPanelW={tabletLandscape ? tSeatW : undefined}
+                centerBody={tabletLandscape}
                 dealerBadgeStyle={tabletLandscape ? [styles.dealerBadgeOpp, { top: -13, right: -18 }] : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppMid.seat)}
@@ -2089,6 +2096,7 @@ export default function TableScreen({ onReplayIntro }) {
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
                 maxPanelW={tabletLandscape ? tSeatW : undefined}
+                centerBody={tabletLandscape}
                 dealerBadgeStyle={tabletLandscape ? [styles.dealerBadgeOpp, { top: -13, right: -18 }] : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppLeft.seat)}
@@ -2107,6 +2115,7 @@ export default function TableScreen({ onReplayIntro }) {
                 cardW={lsCardW}
                 nameSize={lsOppNameSize}
                 maxPanelW={tabletLandscape ? tSeatW : undefined}
+                centerBody={tabletLandscape}
                 dealerBadgeStyle={tabletLandscape ? [styles.dealerBadgeOpp, { top: -13, right: -18 }] : undefined}
                 dealerSize={lsDealerSize}
                 onDraw={() => game.drawDiscard(oppRight.seat)}
