@@ -4,13 +4,18 @@
 // reset), shared by the in-tree menu panel (MenuContent → Stats) and the
 // grey-backdrop Stats modal reached from the SCORE overlay, so the two never
 // drift. Pass `style` to bound the scroll (flex:1 in the panel, flexShrink in a
-// modal card).
+// modal card). On tablet, `tablet`/`uik` bump the body text to a readable size.
 
 import React from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView, Alert } from 'react-native';
 import { DEFAULT_PLAYER_NAMES } from '../theme/theme';
 
-export default function StatsBody({ theme, history, playerNames, onResetStats, style }) {
+export default function StatsBody({ theme, history, playerNames, onResetStats, style, tablet, uik = 1 }) {
+  const R = (v) => Math.round(v * uik);
+  // One readable size for the Stats body text on tablet (R(22)=16 on the mini), matching
+  // the rest of the modal; the big record number keeps its own display size. Phone keeps
+  // the base stylesheet sizes.
+  const tBody = tablet ? { fontSize: R(22) } : null;
   const games = Array.isArray(history) ? history : [];
   const played = games.length;
 
@@ -52,11 +57,11 @@ export default function StatsBody({ theme, history, playerNames, onResetStats, s
   return (
     <ScrollView style={[{ flexShrink: 1 }, style]} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
       <View style={[styles.recordCard, { borderColor: theme.line, backgroundColor: theme.card }]}>
-        <Text style={[styles.recordLabel, { color: theme.inkSoft }]}>YOUR RECORD</Text>
-        <Text style={[styles.recordValue, { color: theme.ink }]}>
+        <Text style={[styles.recordLabel, tBody, { color: theme.inkSoft }]}>YOUR RECORD</Text>
+        <Text style={[styles.recordValue, tablet && { fontSize: R(56) }, { color: theme.ink }]}>
           {youWins}<Text style={{ color: theme.inkSoft }}> / </Text>{losses}
         </Text>
-        <Text style={[styles.recordSub, { color: theme.inkSoft }]}>
+        <Text style={[styles.recordSub, tBody, { color: theme.inkSoft }]}>
           {youWins} {youWins === 1 ? 'win' : 'wins'} · {losses} {losses === 1 ? 'loss' : 'losses'} · {played} played
         </Text>
       </View>
@@ -64,25 +69,25 @@ export default function StatsBody({ theme, history, playerNames, onResetStats, s
       {tally.length ? (
         <View style={styles.statsTally}>
           {tally.map((t, i) => (
-            <Text key={i} numberOfLines={1} style={[styles.statChip, { color: theme.ink, borderColor: theme.line }]}>
+            <Text key={i} numberOfLines={1} style={[styles.statChip, tBody, { color: theme.ink, borderColor: theme.line }]}>
               {t.name} · {t.wins}{t.wins === 1 ? ' win' : ' wins'}
             </Text>
           ))}
         </View>
       ) : null}
 
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 20 }]}>Recent games</Text>
+      <Text style={[styles.sectionLabel, tBody, { color: theme.inkSoft, marginTop: 20 }]}>Recent games</Text>
       {played === 0 ? (
-        <Text style={[styles.statsEmpty, { color: theme.inkSoft }]}>No finished games yet.</Text>
+        <Text style={[styles.statsEmpty, tBody, { color: theme.inkSoft }]}>No finished games yet.</Text>
       ) : games.map((g, gi) => (
         <View key={gi} style={[styles.historyGame, { borderColor: theme.line }]}>
           <View style={styles.historyHead}>
-            <Text style={[styles.historyDate, { color: theme.inkSoft }]}>{fmtDate(g.date)}</Text>
-            <Text numberOfLines={1} style={[styles.historyWinner, { color: theme.ink }]}>★ {displayName(g.winnerSlot, g.winner)}</Text>
+            <Text style={[styles.historyDate, tBody, { color: theme.inkSoft }]}>{fmtDate(g.date)}</Text>
+            <Text numberOfLines={1} style={[styles.historyWinner, tBody, { color: theme.ink }]}>★ {displayName(g.winnerSlot, g.winner)}</Text>
           </View>
           <View style={styles.historyScores}>
             {(g.players || []).map((p, pi) => (
-              <Text key={pi} style={[styles.historyScore, { color: pi === 0 ? theme.ink : theme.inkSoft }]}>
+              <Text key={pi} style={[styles.historyScore, tBody, { color: pi === 0 ? theme.ink : theme.inkSoft }]}>
                 {displayName(p.slot, p.name)} {p.total}
               </Text>
             ))}
@@ -95,7 +100,7 @@ export default function StatsBody({ theme, history, playerNames, onResetStats, s
         disabled={played === 0}
         style={[styles.resetBtn, { borderColor: theme.cardRed, opacity: played === 0 ? 0.4 : 1 }]}
       >
-        <Text style={[styles.resetBtnText, { color: theme.cardRed }]}>Reset stats</Text>
+        <Text style={[styles.resetBtnText, tBody, { color: theme.cardRed }]}>Reset stats</Text>
       </Pressable>
     </ScrollView>
   );

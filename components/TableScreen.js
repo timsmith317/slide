@@ -2236,8 +2236,8 @@ export default function TableScreen({ onReplayIntro }) {
             backgroundColor: theme.paper, borderColor: theme.line,
           }]}>
             <Text style={[styles.lsMenuTitle, tabletLandscape && { fontSize: Math.round(24 * tUIK), paddingBottom: 10 }, { color: theme.ink }]}>{menuView === 'settings' ? 'Settings' : menuView === 'stats' ? 'Stats' : menuView === 'how' ? 'How to Play' : 'Menu'}</Text>
-            {/* flex wrapper bounds the body to the panel height so long views (Stats, Settings) scroll instead of spilling */}
-            <View style={{ flex: 1, minHeight: 0 }}>
+            {/* flex wrapper bounds the body to the panel height so long views (Stats, Settings) scroll instead of spilling. Tablet: extra top padding drops the scroll clip line below the title + ✕/‹ controls so rising text doesn't crowd the header. */}
+            <View style={[{ flex: 1, minHeight: 0 }, tabletLandscape && { paddingTop: Math.round(22 * tUIK) }]}>
               <MenuContent
                 view={menuView} setView={setMenuView} theme={theme}
                 mode={mode} setMode={setMode} cardBack={cardBack} setCardBack={setCardBack}

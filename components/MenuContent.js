@@ -15,6 +15,7 @@ import { THEME_MODES, DEFAULT_PLAYER_NAMES, alpha } from '../theme/theme';
 import { BACK_ORDER, CARD_BACKS } from '../lib/cardBacks';
 import CardBack from './CardBack';
 import StatsBody from './StatsBody';
+import { ForwardGlyph } from './MenuGlyphs';
 
 const MODE_LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
 const BACK_COLS = 6; // all six card backs in one row (smaller previews)
@@ -26,6 +27,9 @@ export default function MenuContent({
   onNewGame, onReplayIntro, history, onResetStats, onClose, availW, tablet, uik = 1,
 }) {
   const R = (v) => Math.round(v * uik); // scale tablet-only fixed sizes by the device UI factor
+  // Tablet Settings body text: one readable size on the big modal (R(22)=16 on the mini),
+  // scaled per device like the menu list. Phone (non-tablet) keeps the base stylesheet sizes.
+  const tBody = tablet ? { fontSize: R(22) } : null;
   const gridGap = 10;
   // Reserve a full gap per column (not cols-1) so flexWrap + gap — which can count a
   // trailing gap — never bumps the 6th card back onto a second row.
@@ -52,8 +56,19 @@ export default function MenuContent({
       <View style={styles.menuList}>
         {rows.map((row) => (
           <Pressable key={row.key} disabled={!row.live} onPress={row.action} style={[styles.menuRow, tablet && { paddingVertical: R(24) }, { borderColor: theme.line }]}>
-            <Text style={[styles.menuLabel, tablet && { fontSize: R(22) }, { color: row.live ? theme.ink : theme.inkSoft }]}>{row.label}</Text>
-            <Text style={[styles.menuChevron, tablet && { fontSize: R(20) }, { color: theme.inkSoft }]}>{row.live ? '›' : 'Soon'}</Text>
+            <Text style={[styles.menuLabel, tablet && { fontSize: R(25) }, { color: row.live ? theme.ink : theme.inkSoft }]}>{row.label}</Text>
+            {tablet ? (
+              // The chevron is absolutely placed + vertically centered so its large glyph does
+              // NOT grow the row height — the row stays text-driven (bigger text, same line
+              // height). Un-bolded to Regular so the big arrow doesn't read heavy.
+              <View pointerEvents="none" style={{ position: 'absolute', right: 0, top: 0, bottom: 0, justifyContent: 'center' }}>
+                {row.live
+                  ? <ForwardGlyph color={theme.inkSoft} scale={R(25) / 15} />
+                  : <Text style={[styles.menuChevron, { fontSize: R(22), color: theme.inkSoft }]}>Soon</Text>}
+              </View>
+            ) : (
+              <Text style={[styles.menuChevron, { color: theme.inkSoft }]}>{row.live ? '›' : 'Soon'}</Text>
+            )}
           </Pressable>
         ))}
       </View>
@@ -63,8 +78,8 @@ export default function MenuContent({
   if (view === 'how') {
     // Tablet: the How-to-Play copy reads small on the big modal, so bump the body text
     // (scaled by the device UI factor so it's proportional on smaller iPads).
-    const howBig = tablet ? { fontSize: R(18), lineHeight: R(27) } : null;
-    const labelBig = tablet ? { fontSize: R(13) } : null;
+    const howBig = tablet ? { fontSize: R(22), lineHeight: R(32) } : null;
+    const labelBig = tablet ? { fontSize: R(22) } : null;
     const H = ({ children }) => (
       <Text style={[styles.sectionLabel, labelBig, { color: theme.inkSoft, marginTop: 18 }]}>{children}</Text>
     );
@@ -113,27 +128,27 @@ export default function MenuContent({
 
   if (view === 'stats') {
     return (
-      <StatsBody theme={theme} history={history} playerNames={playerNames} onResetStats={onResetStats} />
+      <StatsBody theme={theme} history={history} playerNames={playerNames} onResetStats={onResetStats} tablet={tablet} uik={uik} />
     );
   }
 
   return (
     <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.settingsBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {/* Appearance */}
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft }]}>Appearance</Text>
+      <Text style={[styles.sectionLabel, tBody, { color: theme.inkSoft }]}>Appearance</Text>
       <View style={[styles.segment, { borderColor: theme.line, backgroundColor: theme.card }]}>
         {THEME_MODES.map((m) => {
           const active = mode === m;
           return (
             <Pressable key={m} onPress={() => setMode(m)} style={[styles.segmentBtn, active && { backgroundColor: theme.ink }]}>
-              <Text style={[styles.segmentText, { color: active ? theme.paper : theme.inkSoft }]}>{MODE_LABELS[m]}</Text>
+              <Text style={[styles.segmentText, tBody, { color: active ? theme.paper : theme.inkSoft }]}>{MODE_LABELS[m]}</Text>
             </Pressable>
           );
         })}
       </View>
 
       {/* Card back */}
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 22 }]}>Card Back</Text>
+      <Text style={[styles.sectionLabel, tBody, { color: theme.inkSoft, marginTop: 22 }]}>Card Back</Text>
       <View style={[styles.grid, { gap: gridGap }]}>
         {BACK_ORDER.map((id) => {
           const selected = cardBack === id;
@@ -148,17 +163,17 @@ export default function MenuContent({
               }]}
             >
               <CardBack id={id} width={backW - 14} shadow={false} />
-              <Text numberOfLines={1} style={[styles.backName, { color: selected ? theme.accent : theme.inkSoft }]}>{CARD_BACKS[id].name}</Text>
+              <Text numberOfLines={1} style={[styles.backName, tBody, { color: selected ? theme.accent : theme.inkSoft }]}>{CARD_BACKS[id].name}</Text>
             </Pressable>
           );
         })}
       </View>
 
       {/* Players */}
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 22 }]}>Players</Text>
+      <Text style={[styles.sectionLabel, tBody, { color: theme.inkSoft, marginTop: 22 }]}>Players</Text>
       {names.map((nm, i) => (
         <View key={i} style={styles.playerRow}>
-          <Text numberOfLines={1} style={[styles.playerTag, { width: PLAYER_TAG_W, color: theme.inkSoft }]}>{i === 0 ? 'You' : `Player ${i}`}</Text>
+          <Text numberOfLines={1} style={[styles.playerTag, tBody, { width: PLAYER_TAG_W, color: theme.inkSoft }]}>{i === 0 ? 'You' : `Player ${i}`}</Text>
           <TextInput
             value={nm}
             onChangeText={(t) => setName(i, t)}
@@ -166,14 +181,14 @@ export default function MenuContent({
             placeholderTextColor={theme.inkSoft}
             maxLength={16}
             selectTextOnFocus
-            style={[styles.nameInput, { width: nameInputW, color: theme.ink, borderColor: theme.line, backgroundColor: theme.card }]}
+            style={[styles.nameInput, tBody, { width: nameInputW, color: theme.ink, borderColor: theme.line, backgroundColor: theme.card }]}
           />
         </View>
       ))}
       <View style={[styles.toggleRow, { borderColor: theme.line }]}>
         <View style={{ flex: 1, paddingRight: 12 }}>
-          <Text style={[styles.toggleLabel, { color: theme.ink }]}>Randomize player order</Text>
-          <Text style={[styles.toggleSub, { color: theme.inkSoft }]}>Shuffle the seats each new game.</Text>
+          <Text style={[styles.toggleLabel, tBody, { color: theme.ink }]}>Randomize player order</Text>
+          <Text style={[styles.toggleSub, tBody, { color: theme.inkSoft }]}>Shuffle the seats each new game.</Text>
         </View>
         <Switch
           value={!!randomizeOrder}
@@ -181,15 +196,15 @@ export default function MenuContent({
           trackColor={{ true: theme.accent, false: theme.line }}
         />
       </View>
-      <Text style={[styles.hint, { color: theme.inkSoft }]}>Player order changes take effect on your next new game.</Text>
+      <Text style={[styles.hint, tBody, { color: theme.inkSoft }]}>Player order changes take effect on your next new game.</Text>
 
       {/* About */}
-      <Text style={[styles.sectionLabel, { color: theme.inkSoft, marginTop: 22 }]}>About</Text>
+      <Text style={[styles.sectionLabel, tBody, { color: theme.inkSoft, marginTop: 22 }]}>About</Text>
       <Pressable
         onPress={() => { onClose && onClose(); if (onReplayIntro) setTimeout(onReplayIntro, 400); }}
         style={({ pressed }) => [styles.aboutLink, pressed && { opacity: 0.6 }]}
       >
-        <Text style={[styles.aboutLinkText, { color: theme.ink }]}>Replay intro animation <Text style={{ color: theme.inkSoft }}>›</Text></Text>
+        <Text style={[styles.aboutLinkText, tBody, { color: theme.ink }]}>Replay intro animation <Text style={{ color: theme.inkSoft }}>›</Text></Text>
       </Pressable>
 
       {/* Attribution — Vecteezy Free License: credit the artist + Vecteezy.com, link where possible. */}
@@ -197,7 +212,7 @@ export default function MenuContent({
         onPress={() => Linking.openURL('https://www.vecteezy.com/vector-art/2651827-jester-traditional-hat-isolated-icon').catch(() => {})}
         style={styles.creditRow}
       >
-        <Text style={[styles.creditText, { color: theme.inkSoft }]}>
+        <Text style={[styles.creditText, tBody, { color: theme.inkSoft }]}>
           Jester hat by Andres Ramos on <Text style={{ color: theme.accent }}>Vecteezy.com</Text>
         </Text>
       </Pressable>
