@@ -1363,19 +1363,41 @@ export default function TableScreen({ onReplayIntro }) {
   // the seats center in that region (centerBody).
   const T_SEAT_CARD_PAD = 10;
   const tSeatH = Math.round(lsCardW * CARD_ASPECT + lsOppNameSize + Math.round(36 * tUIK)) + T_SEAT_CARD_PAD;
-  // Seat row Y is FIXED here (no longer recomputed from the stock/discard position), so
-  // the center cluster can be nudged independently without the seats tracking it. This
-  // fraction is the one knob for the seat row vertical position.
-  const tSeatY = Math.round(frameH * 0.1258);
+  const tTrayH = Math.round(lsCardW * CARD_ASPECT) + Math.round(28 * tUIK);
+
+  // ---- Even vertical rhythm (tablet) ----
+  // The three mid bands — the opponent seat row, the center cluster (stock/discard with the
+  // message + action boxes), and the scratch tray — are spaced evenly between the bottom of
+  // the HUD and the top of the hand: four equal gaps (HUD→seats→center→tray→hand). Spacing
+  // is by VISIBLE extent: the seat and tray are bordered boxes (their box IS what shows),
+  // while the center cards and the hand cards are smaller than their boxes and sit centered,
+  // so those two are measured by card height, not box height.
+  const tSeatVisH = tSeatH;
+  // Center band = the stock/discard slot's REAL visible height: top pad (0.14w) + card
+  // (1.4w) + gap (0.1w) + the STOCK/DISCARD label row + bottom pad (0.1w) + borders. A
+  // tray-height proxy was ~a label-row too short, which pinched the gaps around the center.
+  const tStockLabel = Math.max(8, Math.round(lsCardW * 0.19));
+  const tCenterVisH = Math.round(lsCardW * 1.74) + Math.round(tStockLabel * 1.2) + 2;
+  const tHandCardH = lsCardW * CARD_ASPECT;
+  const tHudBottom = Math.max(frameH * (LSd.logo.y + LSd.logo.h), hudBdTop + hudBdH);
+  const tHandCardTop = frameH * LSd.hand.y + (frameH * LSd.hand.h - tHandCardH) / 2;
+  const tRhythmGap = (tHandCardTop - tHudBottom - tSeatVisH - tCenterVisH - tTrayH) / 4;
+  const tSeatY = Math.round(tHudBottom + tRhythmGap);
+  const tCenterSlotTop = tHudBottom + 2 * tRhythmGap + tSeatVisH;
+  const tCenterSlotCenter = tCenterSlotTop + tCenterVisH / 2;
+  const tTrayTop = Math.round(tCenterSlotTop + tCenterVisH + tRhythmGap);
+  // Center the stock/discard box on its slot (the box is taller than the cards, which sit
+  // centered in it); keep the message/action 0.05 inset so they stay centered in the band.
+  if (tabletLandscape) {
+    const tableTopF = (tCenterSlotCenter - (frameH * LSd.table.h) / 2) / frameH;
+    LSd.table = { ...LSd.table, y: tableTopF };
+    LSd.message = { ...LSd.message, y: tableTopF + 0.05 };
+    LSd.action = { ...LSd.action, y: tableTopF + 0.05 };
+  }
+
   const tSeatGap = Math.round((frameW - 3 * tSeatW) / 4); // equal gaps == equal outer margins ⇒ middle seat centered
   const tSeatLeft = { sawyer: tSeatGap, parker: 2 * tSeatGap + tSeatW, emerson: 3 * tSeatGap + 2 * tSeatW };
   const tabletSeat = (k) => ({ position: 'absolute', left: tSeatLeft[k], top: tSeatY, width: tSeatW, height: tSeatH });
-  // Scratch-tray band: a full hand-card-height box. Its top is FIXED (decoupled from the
-  // center cluster) so nudging the center doesn't move the tray. T_TRAY_FRAC is the knob
-  // that positions the scratch band; 0.610 is the approved spot.
-  const T_TRAY_FRAC = 0.6161;
-  const tTrayH = Math.round(lsCardW * CARD_ASPECT) + Math.round(28 * tUIK);
-  const tTrayTop = Math.round(frameH * T_TRAY_FRAC);
   // Tablet menu panel: a compact CENTERED modal (the margin-stretch panel fills the huge
   // iPad screen). Its left edge sits at the CENTER of Sawyer's seat box and its right edge
   // at the center of Emerson's (symmetric, since the seats are). T_MENU_H_FRAC is the
