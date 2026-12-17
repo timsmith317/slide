@@ -360,7 +360,7 @@ function WildChip({ rank, theme, onLayout, compact, labelFont, rankFont, height 
     return (
       <View onLayout={onLayout} style={[styles.wildChipLs, height ? { height } : null, { borderColor: theme.accent }]}>
         <Text style={[styles.wildLabelLs, labelFont ? { fontSize: labelFont } : null, { color: theme.accent }]}>Wild</Text>
-        <Text style={[styles.wildRankLs, rankFont ? { fontSize: rankFont } : null, { color: theme.accent }]}>{rank}</Text>
+        <Text style={[styles.wildRankLs, rankFont ? { fontSize: rankFont, includeFontPadding: false } : null, { color: theme.accent }]}>{rank}</Text>
       </View>
     );
   }
@@ -795,6 +795,9 @@ export default function TableScreen({ onReplayIntro }) {
   // inset). Defined early so useAside (and the board scaling) can gate on it.
   const innerOpenLandscape = isLandscape && Math.min(width, winH) >= 500;
   const tabletLandscape = innerOpenLandscape && insets.right <= 8;
+  // iPad held upright: tablet-width portrait (not a folded Duo). Gates the portrait
+  // tablet layout pass so none of it touches the iPhone portrait layout.
+  const tabletPortrait = !isLandscape && !folded && Math.min(width, winH) >= 500 && insets.right <= 8;
   // This device's hinge sensor is effectively binary: it reports ~180° (open) or ~104°
   // (partially folded) with nothing in between, so there's no continuous angle to ride — the
   // instant you start folding, foldTarget snaps to 1. Rather than pop, we GLIDE foldAnim along
@@ -1471,10 +1474,14 @@ export default function TableScreen({ onReplayIntro }) {
   // WIDTH) minus the landscape safe-area. Deriving it here renders the portrait Wild,
   // Score and backdrop at the same pixel sizes as landscape; only the bar width differs.
   const ptHudFrameH = width - 23;
-  const ptHudBackdropH = Math.round(ptHudFrameH * 0.088);
-  const ptHudBoxH = Math.round(ptHudFrameH * LS.wild.h);
-  const ptWildRankFont = Math.round(ptHudFrameH * LS.wild.h * 0.40);
-  const ptWildLabelFont = Math.max(8, Math.round(ptHudFrameH * LS.wild.h * 0.15));
+  const ptHudBackdropH = Math.round(ptHudFrameH * 0.088) - (tabletPortrait ? 9 : 0);
+  const ptHudBoxH = Math.round(ptHudFrameH * LS.wild.h) - (tabletPortrait ? 9 : 0);
+  // Even hug: left/right backdrop padding set to match the top/bottom gap around the buttons
+  // (paddingVertical 3 + the backdrop-vs-button height slack, halved), so the white space is
+  // uniform on all four sides — the buttons sit pinned to the ends via space-between.
+  const ptHudEvenPad = Math.max(2, Math.round(3 + (ptHudBackdropH - 6 - ptHudBoxH) / 2) - 2);
+  const ptWildRankFont = Math.round(ptHudFrameH * LS.wild.h * (tabletPortrait ? 0.44 : 0.40));
+  const ptWildLabelFont = Math.max(8, Math.round(ptHudFrameH * LS.wild.h * (tabletPortrait ? 0.26 : 0.15)));
   const ptScoreFont = Math.round(ptHudFrameH * LS.score.h * 0.3);
   // Your dealer "D" in portrait: same size as landscape (landscape derives it from
   // its frame height, which is this proxy), so the badge is identical in both.
@@ -2092,7 +2099,7 @@ export default function TableScreen({ onReplayIntro }) {
         <Hamburger color={theme.ink} />
       </Pressable>
 
-      <View style={[styles.topBar, { marginTop: -Math.round(insets.top * 0.82) }]}>
+      <View style={[styles.topBar, { marginTop: tabletPortrait ? Math.round(width * 0.028) : -Math.round(insets.top * 0.82) }]}>
       {/* One-row header, pulled up level with the status icons: SLIDE on the left,
           the inline Wild / Round / Score bar centered (unstacked, like landscape). A
           balanced right spacer keeps the round bar screen-centered without the menu. */}
@@ -2103,7 +2110,7 @@ export default function TableScreen({ onReplayIntro }) {
           </Text>
         </View>
         <View style={{ flex: 1, alignItems: 'center', transform: [{ translateX: PT_SHIFT_X }] }}>
-          <View style={[styles.roundBar, { minHeight: ptHudBackdropH, marginTop: 0, backgroundColor: theme.card, borderColor: theme.line }]}>
+          <View style={[styles.roundBar, { minHeight: ptHudBackdropH, marginTop: 0, backgroundColor: theme.card, borderColor: theme.line }, tabletPortrait && { minWidth: Math.round(width * 0.58), justifyContent: 'space-between', paddingHorizontal: ptHudEvenPad }]}>
             <Pressable onPress={() => setShowRounds(true)} hitSlop={6}>
               <WildChip rank={round.wild} theme={theme} compact onLayout={onWildLayout} labelFont={ptWildLabelFont} rankFont={ptWildRankFont} height={ptHudBoxH} />
             </Pressable>
@@ -2424,7 +2431,7 @@ const styles = StyleSheet.create({
   wildRank: { fontFamily: 'Outfit_900Black', fontSize: 22, lineHeight: 24, marginTop: 1 },
   wildChipLs: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6, borderWidth: 2, borderRadius: 9, backgroundColor: alpha(ACCENT, 8) },
   wildLabelLs: { fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase' },
-  wildRankLs: { fontFamily: 'Outfit_900Black', fontSize: 18, lineHeight: 20 },
+  wildRankLs: { fontFamily: 'Outfit_900Black', fontSize: 18 }, // no lineHeight → auto, so the rank centers on the label like landscape
   roundMeta: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   roundLabel: {
     fontFamily: 'Outfit_700Bold', fontSize: ROUND_SIZE, letterSpacing: 1.8,
