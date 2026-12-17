@@ -173,7 +173,7 @@ function groupAtX(ranges, x) {
 // A card inside a scratch stack — absolutely positioned, easing to its slot when the
 // stack reorders. While grabbed it follows the finger and layers by its LIVE slot (so the
 // neighbour sliding over rides on top), popping clear only when lifted up out of the row.
-function StackCard({ card, index, cardW, cardH, step, grabbedId, grabStartX, tx, ty, selected }) {
+function StackCard({ card, index, cardW, cardH, step, grabbedId, grabStartX, tx, ty, selected, outId }) {
   const posX = useSharedValue(index * step);
   useEffect(() => { posX.value = withTiming(index * step, TRAY_MOVE); }, [index, step]);
   // Selection "stand up" (lay-down mode): tap a tray card to pop it up, exactly like
@@ -188,6 +188,9 @@ function StackCard({ card, index, cardW, cardH, step, grabbedId, grabStartX, tx,
     // tap straight through the row instead of the raised card covering the next one.
     return {
       zIndex: lifted ? 999 : index * 2,
+      // Hidden while this card is being re-parented to another stack / the hand, so it
+      // doesn't flash at its old slot before the new layout commits.
+      opacity: (outId && outId.value === card.id && !isGrabbed) ? 0 : 1,
       transform: [
         { translateX: isGrabbed ? grabStartX.value + tx.value : posX.value },
         { translateY: (isGrabbed ? ty.value : 0) + lift.value },
@@ -206,7 +209,7 @@ function StackCard({ card, index, cardW, cardH, step, grabbedId, grabStartX, tx,
 // your finger and live-reorders within the stack as you drag sideways (so it feels exactly
 // like your hand); on release it moves the card onto another stack, starts a new stack in
 // empty space, or sends it back to your hand.
-function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, trayDrag, asideRanges, onReorderWithin, onTrayAction, onGroupLayout, selectable, selectedIds, onToggleSelect, canDiscard, discardGuard, onDiscard, onDiscardBlocked }) {
+function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, trayDrag, asideRanges, onReorderWithin, onTrayAction, onGroupLayout, selectable, selectedIds, onToggleSelect, canDiscard, discardGuard, onDiscard, onDiscardBlocked, posStyle }) {
   const n = cards.length;
   const ids = cards.map((c) => c.id);
   const selSet = {};
@@ -265,7 +268,7 @@ function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, 
       const g2 = groupAtX(asideRanges.value, e.absoluteX);
       hoverGroup.value = -2;
       if (e.translationY > TRAY_RETURN_Y || flickDown) {
-        trayDrag.id.value = ''; trayDrag.ret.value = 0;
+        trayDrag.id.value = ''; trayDrag.ret.value = 0; trayDrag.outId.value = gid;
         runOnJS(onTrayAction)(gid, 'return', -1, 0);
       } else if (canDiscard && (up >= TRAY_DISCARD_UP || flungUp)) {
         // Flicked / dragged UP toward the discard — discard straight from the tray,
@@ -274,15 +277,15 @@ function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, 
           trayDrag.id.value = ''; // holding a layable meld: don't burn it; the screen asks first
           if (onDiscardBlocked) runOnJS(onDiscardBlocked)(gid);
         } else {
-          trayDrag.id.value = '';
+          trayDrag.id.value = ''; trayDrag.outId.value = gid;
           if (onDiscard) runOnJS(onDiscard)(gid);
         }
       } else if (g2 >= 0 && g2 !== gi) {
-        trayDrag.id.value = '';
+        trayDrag.id.value = ''; trayDrag.outId.value = gid;
         runOnJS(onTrayAction)(gid, 'move', g2, hoverIndex.value);
       } else if (g2 < 0) {
-        trayDrag.id.value = '';
-        runOnJS(onTrayAction)(gid, 'new', -1, 0); // pulled into empty space
+        trayDrag.id.value = ''; trayDrag.outId.value = gid;
+        runOnJS(onTrayAction)(gid, 'new', -1, 0, e.absoluteX); // pulled into empty space → stack at the drop X
       } else {
         // Own stack (already reordered live): ease the grabbed card the last bit into its slot.
         const slotX = liveIdx.value * step;
@@ -318,7 +321,7 @@ function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, 
     <GestureDetector gesture={gesture}>
       <Animated.View
         onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; onGroupLayout(gi, x, w); }}
-        style={[styles.trayGroup, { width, height: cardH + 4 }, hot]}
+        style={[styles.trayGroup, { width, height: cardH + 4 }, posStyle, hot]}
       >
         {cards.map((c, idx) => (
           <StackCard
@@ -332,6 +335,7 @@ function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, 
             grabStartX={trayDrag.startX}
             tx={trayDrag.tx}
             ty={trayDrag.ty}
+            outId={trayDrag.outId}
             selected={!!selSet[c.id]}
           />
         ))}
@@ -909,7 +913,7 @@ export default function TableScreen({ onReplayIntro }) {
   const [chipSize, setChipSize] = useState(null); // measured WILD box, copied to SCORE
   const [selected, setSelected] = useState([]);   // card ids selected for laying down
   const [pendingDiscard, setPendingDiscard] = useState(null); // card id awaiting a "discard anyway?" confirm
-  const [asideGroups, setAsideGroups] = useState([]); // tray stacks: array of groups, each an array of card ids (still your hand)
+  const [asideGroups, setAsideGroups] = useState([]); // tray stacks: [{ ids: cardId[], x: window-x drop anchor }] (cards are still in your hand)
 
   const toggleSelect = (id) =>
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -990,10 +994,14 @@ export default function TableScreen({ onReplayIntro }) {
   const hoverIndex = useSharedValue(0); // insertion slot within the hovered stack, for the live gap
   // A scratch card being dragged inside the tray (so it feels like the hand): id of
   // the card, its live offset, and whether it's down in the "return to hand" zone.
-  const trayDrag = { id: useSharedValue(''), startX: useSharedValue(0), tx: useSharedValue(0), ty: useSharedValue(0), ret: useSharedValue(0) };
+  // outId: the card just released to a different stack / the hand. It's hidden until the
+  // re-parent commits, so it doesn't flash at its old slot during the hand-off.
+  const trayDrag = { id: useSharedValue(''), startX: useSharedValue(0), tx: useSharedValue(0), ty: useSharedValue(0), ret: useSharedValue(0), outId: useSharedValue('') };
   const groupLayouts = useRef([]);   // per-stack {x,w} relative to the tray row
   const trayRowRef = useRef(null);
   const trayWinLeft = useRef(0);
+  const trayWinWidth = useRef(0);
+  const [, forceTrayTick] = useState(0); // bump to re-render free-placed stacks when the tray geometry is (re)measured
   const recomputeRanges = () => {
     const ranges = [];
     groupLayouts.current.forEach((L, gi) => {
@@ -1004,7 +1012,12 @@ export default function TableScreen({ onReplayIntro }) {
   const onGroupLayout = (gi, x, w) => { groupLayouts.current[gi] = { x, w }; recomputeRanges(); };
   const measureTrayRow = () => {
     if (trayRowRef.current && trayRowRef.current.measureInWindow) {
-      trayRowRef.current.measureInWindow((x) => { trayWinLeft.current = x; recomputeRanges(); });
+      trayRowRef.current.measureInWindow((x, y, w) => {
+        const changed = trayWinLeft.current !== x || trayWinWidth.current !== w;
+        trayWinLeft.current = x; trayWinWidth.current = w;
+        recomputeRanges();
+        if (changed) forceTrayTick((t) => t + 1);
+      });
     }
   };
   const TRAY_LINE = theme.line;
@@ -1026,8 +1039,8 @@ export default function TableScreen({ onReplayIntro }) {
     setAsideGroups((prev) => {
       let changed = false;
       const next = prev
-        .map((g) => { const ng = g.filter((id) => ids.indexOf(id) >= 0); if (ng.length !== g.length) changed = true; return ng; })
-        .filter((g) => g.length > 0);
+        .map((g) => { const ng = g.ids.filter((id) => ids.indexOf(id) >= 0); if (ng.length !== g.ids.length) changed = true; return { x: g.x, ids: ng }; })
+        .filter((g) => g.ids.length > 0);
       if (next.length !== prev.length) changed = true;
       return changed ? next : prev;
     });
@@ -1038,6 +1051,8 @@ export default function TableScreen({ onReplayIntro }) {
   // would KEEP it (it's in your hand), leaving a lone card sitting in the tray you never
   // placed. Clearing on the round change starts every round with an empty scratch area.
   useEffect(() => { setAsideGroups([]); }, [roundNo]);
+  // Once a re-parent (move / new / return) has committed, reveal the card in its new home.
+  useEffect(() => { trayDrag.outId.value = ''; }, [asideGroups]);
 
   // Loading / not-ready: simple branded splash.
   if (game.loading || !state) {
@@ -1059,11 +1074,18 @@ export default function TableScreen({ onReplayIntro }) {
   // Set-aside tray (portrait, normal play only — not while laying down post-slide).
   // Cards you set aside stay part of your hand for the engine; this only splits them
   // out of the draggable strip into a tray above it, so your working hand is cleaner.
-  const useAside = (!isLandscape || tabletLandscape) && (!me.meldsLaidDown || me.meldsLaidDown.length === 0);
+  // Tablet keeps the scratch tray available even after you lay melds down (as long as you
+  // still hold cards), so your arrangement isn't yanked back into your hand mid-turn — the
+  // laid melds show in the hand row there, leaving the tray band free. Portrait/Duo keep the
+  // original behavior (tray retires once melds are laid, since it shares the laid-meld shelf).
+  const laidDown = !!(me.meldsLaidDown && me.meldsLaidDown.length > 0);
+  const useAside = tabletLandscape
+    ? hand.length > 0
+    : (!isLandscape && !laidDown);
   const cardById = {};
   hand.forEach((c) => { cardById[c.id] = c; });
   const asideSet = {};
-  if (useAside) asideGroups.forEach((g) => g.forEach((id) => { asideSet[id] = true; }));
+  if (useAside) asideGroups.forEach((g) => g.ids.forEach((id) => { asideSet[id] = true; }));
   const handAside = useAside ? hand.filter((c) => asideSet[c.id]) : [];
   const handMain = useAside ? hand.filter((c) => !asideSet[c.id]) : hand;
   // Where in stack `gi` a card dropped at window-x `dropX` should land, so cards can
@@ -1076,51 +1098,53 @@ export default function TableScreen({ onReplayIntro }) {
     if (idx > groupLen) idx = groupLen;
     return idx;
   };
+  // A new free-placed stack stores the raw window-x drop point; render (trayClampLeft) turns
+  // it into a tray-local left, so the stack sits roughly where you released it.
+  const newAnchorX = (dropX) => (dropX == null ? trayWinLeft.current + trayWinWidth.current / 2 : dropX);
   // Drop a lifted card onto stack `gi` at the drop position (join / order within it),
-  // or into empty space (gi < 0 → new stack).
+  // or into empty space (gi < 0 → a NEW free-placed stack anchored at the drop point).
   const setAsideOne = (id, gi, dropX) => setAsideGroups((prev) => {
-    const cleaned = prev.map((g) => g.filter((x) => x !== id)); // id shouldn't be here, but stay safe
+    const cleaned = prev.map((g) => ({ x: g.x, ids: g.ids.filter((x) => x !== id) })); // id shouldn't be here, but stay safe
     if (gi != null && gi >= 0 && gi < cleaned.length) {
-      const idx = insertIndexForGroup(gi, dropX, cleaned[gi].length);
-      return cleaned.map((g, i) => { if (i !== gi) return g; const c = g.slice(); c.splice(idx, 0, id); return c; }).filter((g) => g.length > 0);
+      const idx = insertIndexForGroup(gi, dropX, cleaned[gi].ids.length);
+      return cleaned.map((g, i) => { if (i !== gi) return g; const c = g.ids.slice(); c.splice(idx, 0, id); return { x: g.x, ids: c }; }).filter((g) => g.ids.length > 0);
     }
-    return cleaned.filter((g) => g.length > 0).concat([[id]]);
+    return cleaned.filter((g) => g.ids.length > 0).concat([{ x: newAnchorX(dropX), ids: [id] }]);
   });
-  const returnOne = (id) => setAsideGroups((prev) => prev.map((g) => g.filter((x) => x !== id)).filter((g) => g.length > 0));
+  const returnOne = (id) => setAsideGroups((prev) => prev.map((g) => ({ x: g.x, ids: g.ids.filter((x) => x !== id) })).filter((g) => g.ids.length > 0));
   // Live reorder of a card within its own stack (called repeatedly as you drag sideways).
   const onReorderWithin = (id, toIdx) => setAsideGroups((prev) => {
-    const groups = prev.map((g) => g.slice());
-    const gi = groups.findIndex((g) => g.indexOf(id) >= 0);
+    const groups = prev.map((g) => ({ x: g.x, ids: g.ids.slice() }));
+    const gi = groups.findIndex((g) => g.ids.indexOf(id) >= 0);
     if (gi < 0) return prev;
-    const g = groups[gi];
-    const from = g.indexOf(id);
+    const ids = groups[gi].ids;
+    const from = ids.indexOf(id);
     let to = toIdx;
     if (to < 0) to = 0;
-    if (to > g.length - 1) to = g.length - 1;
+    if (to > ids.length - 1) to = ids.length - 1;
     if (from === to) return prev;
-    g.splice(from, 1);
-    g.splice(to, 0, id);
+    ids.splice(from, 1);
+    ids.splice(to, 0, id);
     return groups;
   });
   // A scratch card was dragged: 'return' to hand, 'move' onto stack `target` at slot
-  // `insertAt` (the slot the live gap previewed — join another stack, or reorder within
-  // its own), or 'new' stack.
-  const onTrayAction = (id, action, target, insertAt) => {
+  // `insertAt` (join another stack, or reorder within its own), or 'new' free-placed stack.
+  const onTrayAction = (id, action, target, insertAt, dropX) => {
     if (action === 'return') { returnOne(id); return; }
     setAsideGroups((prev) => {
-      const groups = prev.map((g) => g.slice());
-      const fromGi = groups.findIndex((g) => g.indexOf(id) >= 0);
+      const groups = prev.map((g) => ({ x: g.x, ids: g.ids.slice() }));
+      const fromGi = groups.findIndex((g) => g.ids.indexOf(id) >= 0);
       if (fromGi < 0) return prev;
-      groups[fromGi] = groups[fromGi].filter((x) => x !== id);
+      groups[fromGi] = { x: groups[fromGi].x, ids: groups[fromGi].ids.filter((x) => x !== id) };
       if (action === 'move' && target >= 0 && target < groups.length) {
-        let idx = insertAt == null ? groups[target].length : insertAt;
+        let idx = insertAt == null ? groups[target].ids.length : insertAt;
         if (idx < 0) idx = 0;
-        if (idx > groups[target].length) idx = groups[target].length;
-        groups[target].splice(idx, 0, id);
+        if (idx > groups[target].ids.length) idx = groups[target].ids.length;
+        groups[target].ids.splice(idx, 0, id);
       } else {
-        groups.push([id]); // 'new'
+        groups.push({ x: newAnchorX(dropX), ids: [id] }); // 'new' free-placed at the drop point
       }
-      return groups.filter((g) => g.length > 0);
+      return groups.filter((g) => g.ids.length > 0);
     });
   };
 
@@ -1169,7 +1193,7 @@ export default function TableScreen({ onReplayIntro }) {
   const baseTrayW = Math.round(sz.cardW * 0.92);
   let trayCardW = baseTrayW;
   if (useAside && asideGroups.length) {
-    const groupLens = asideGroups.map((g) => g.filter((id) => cardById[id]).length).filter((n) => n > 0);
+    const groupLens = asideGroups.map((g) => g.ids.filter((id) => cardById[id]).length).filter((n) => n > 0);
     const G = groupLens.length;
     const totalSlots = groupLens.reduce((s, n) => s + 1 + (n - 1) * 0.52, 0); // half-overlap slots
     if (G > 0 && totalSlots > 0) {
@@ -1850,16 +1874,33 @@ export default function TableScreen({ onReplayIntro }) {
     </View>
   );
 
+  // Free-placed tray stacks: each sits at its drop point (window-x anchor → tray-local left,
+  // centered under the finger), but the row is swept left→right with a gap so NO two stacks
+  // overlap — a stack can never hide behind another. If the swept row runs past the tray's
+  // right edge, the whole thing is pulled back inside.
+  const trayStackW = (n) => (n - 1) * trayStep + trayCardW + 4;
+  const TRAY_STACK_GAP = 12;
+  const trayLefts = {};
+  {
+    const items = asideGroups.map((g, gi) => ({ gi, w: trayStackW(g.ids.length), want: Math.max(0, (g.x == null ? 0 : g.x) - trayWinLeft.current - trayCardW / 2) }));
+    items.sort((a, b) => a.want - b.want);
+    let cursor = 0;
+    items.forEach((it) => { const left = Math.max(it.want, cursor); trayLefts[it.gi] = left; cursor = left + it.w + TRAY_STACK_GAP; });
+    const total = cursor - TRAY_STACK_GAP;
+    const avail = trayWinWidth.current || total;
+    if (total > avail) { const shift = total - avail; items.forEach((it) => { trayLefts[it.gi] = Math.max(0, trayLefts[it.gi] - shift); }); }
+  }
   const shelfBlock = (useAside || laidMelds.length > 0) ? (
     <Animated.View style={[styles.trayRow, { minHeight: tabletLandscape ? Math.round(lsCardW * CARD_ASPECT) + 16 : TRAY_RESERVE }, tabletLandscape && { alignSelf: 'stretch' }, useAside ? trayStyle : styles.trayRowLaid]}>
       {useAside ? (
         handAside.length ? (
-          <View ref={trayRowRef} onLayout={measureTrayRow} style={styles.trayRowInner}>
-            {asideGroups.map((ids, gi) => (
+          <View ref={trayRowRef} onLayout={measureTrayRow} style={[styles.trayRowInner, { height: Math.round(trayCardW * CARD_ASPECT) + 4 }]}>
+            {asideGroups.map((g, gi) => (
               <AsideGroup
                 key={`g${gi}`}
                 gi={gi}
-                cards={ids.map((id) => cardById[id]).filter(Boolean)}
+                posStyle={{ position: 'absolute', left: trayLefts[gi] || 0, top: 0 }}
+                cards={g.ids.map((id) => cardById[id]).filter(Boolean)}
                 cardW={trayCardW}
                 step={trayStep}
                 hotColor={theme.ok || theme.accent}
@@ -2487,7 +2528,7 @@ const styles = StyleSheet.create({
   // After sliding, the shelf holds the laid melds (display, not a drop target): keep
   // the same box so nothing shifts, but drop the dashed outline.
   trayRowLaid: { borderColor: 'transparent', borderStyle: 'solid' },
-  trayRowInner: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 },
+  trayRowInner: { alignSelf: 'stretch', position: 'relative' },
   trayGroup: { position: 'relative', borderWidth: 2, borderColor: 'transparent', borderRadius: 10 },
   stackCard: { position: 'absolute', left: 0, top: 0 },
   trayHint: { fontFamily: 'Outfit_400Regular', fontSize: 11, textAlign: 'center' },

@@ -198,14 +198,18 @@ export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, 
       // pile sits right above the hand, so a looser test would fire on a sideways reorder at rest.
       // The big-lift (asideMax) path stays as a fallback until the rect is measured.
       let nearDiscard = false;
-      if (canDisc && discardRect && discardRect.value) {
+      const haveRect = !!(canDisc && discardRect && discardRect.value);
+      if (haveRect) {
         const dr = discardRect.value;
         const cardTop = e.absoluteY - grabY.value;
         const ov = Math.min(cardTop + cardH, dr.y + dr.h) - Math.max(cardTop, dr.y); // vertical overlap px
         const marginX = cardW * 0.6;
         nearDiscard = ov >= cardH * 0.5 && e.absoluteX >= dr.x - marginX && e.absoluteX <= dr.x + dr.w + marginX;
       }
-      const inDiscard = nearDiscard || (canDisc && up >= asideMax);
+      // Distance-discard is only a fallback for when the pile rect isn't measured yet — once it
+      // is, a big upward drag sets a card aside (not discard), so lifting onto the scratch tray
+      // never reads as a discard. Discard then needs the pile itself or a flick.
+      const inDiscard = nearDiscard || (canDisc && !haveRect && up >= asideMax);
       const overAside = !inDiscard && up >= asideMin && onSetAside != null;
       if (trayActive) trayActive.value = overAside ? 1 : 0;
       if (dropActive) dropActive.value = inDiscard ? 1 : 0;
@@ -232,14 +236,17 @@ export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, 
       const flungUp = e.velocityY < -FLICK_VELOCITY && Math.abs(e.velocityY) > Math.abs(e.velocityX) && e.translationY < 0;
       const canDisc = canDiscardSV.value === 1;
       let nearDiscard = false;
-      if (canDisc && discardRect && discardRect.value) {
+      const haveRect = !!(canDisc && discardRect && discardRect.value);
+      if (haveRect) {
         const dr = discardRect.value;
         const cardTop = e.absoluteY - grabY.value;
         const ov = Math.min(cardTop + cardH, dr.y + dr.h) - Math.max(cardTop, dr.y); // vertical overlap px
         const marginX = cardW * 0.6;
         nearDiscard = ov >= cardH * 0.5 && e.absoluteX >= dr.x - marginX && e.absoluteX <= dr.x + dr.w + marginX;
       }
-      const wantDiscard = canDisc && (nearDiscard || up >= asideMax || flungUp);
+      // Discard only on the pile itself or a flick up; the big-lift distance is a fallback for
+      // before the pile rect is measured, so lifting a card onto the scratch tray never discards.
+      const wantDiscard = canDisc && (nearDiscard || flungUp || (!haveRect && up >= asideMax));
       const wantAside = !wantDiscard && up >= asideMin && onSetAside != null;
       if (wantDiscard) {
         if (discardGuardSV.value === 1) {
