@@ -2094,7 +2094,7 @@ export default function TableScreen({ onReplayIntro }) {
       <Pressable
         onPress={() => setMenuOpen(true)}
         hitSlop={10}
-        style={[styles.menuBtn, { position: 'absolute', top: 6, right: 8, zIndex: 30, borderColor: theme.line, backgroundColor: theme.card }]}
+        style={[styles.menuBtn, { position: 'absolute', top: tabletPortrait ? Math.round(width * 0.028) + 4 + Math.round(ptHudBackdropH / 2) - 18 : 6, right: 8, zIndex: 30, borderColor: theme.line, backgroundColor: theme.card }]}
       >
         <Hamburger color={theme.ink} />
       </Pressable>
