@@ -43,11 +43,12 @@ const MOVE = { duration: 160, easing: Easing.out(Easing.cubic) };  // a neighbou
 
 // Which set-aside stack (if any) sits under window-x `x`. ranges is [{l,r,gi}];
 // returns that stack's group index, or -1 for "none — start a new stack".
-function groupAtX(ranges, x) {
+function groupAtX(ranges, x, y) {
   'worklet';
   if (!ranges) return -1;
   for (let i = 0; i < ranges.length; i++) {
-    if (x >= ranges[i].l && x <= ranges[i].r) return ranges[i].gi;
+    const r = ranges[i];
+    if (x >= r.l && x <= r.r && (y == null || r.t == null || (y >= r.t && y <= r.b))) return r.gi;
   }
   return -1;
 }
@@ -82,7 +83,7 @@ function HandCard({ card, index, cardW, step, selected, grabbedId, grabStartX, t
   );
 }
 
-export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, selectable, selectedIds, onDiscard, onDiscardBlocked, onToggleSelect, onSetAside, asideRanges, hoverGroup, trayActive, dropActive, dragActive, discardRect }) {
+export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, selectable, selectedIds, onDiscard, onDiscardBlocked, onToggleSelect, onSetAside, asideRanges, hoverGroup, trayActive, dropActive, dragActive, discardRect, trayRect }) {
   const safeCards = Array.isArray(cards) ? cards : [];
   const [order, setOrder] = useState(() => safeCards.map((c) => c.id));
   const idKey = safeCards.map((c) => c.id).join(',');
@@ -163,7 +164,7 @@ export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, 
   const hasId = (id) => id !== '' && id != null;
   const doDiscard = (id) => { if (hasId(id) && onDiscard) onDiscard(id); };
   const doToggle = (id) => { if (hasId(id) && onToggleSelect) onToggleSelect(id); };
-  const doSetAside = (id, gi, x) => { if (hasId(id) && onSetAside) onSetAside(id, gi, x); };
+  const doSetAside = (id, gi, x, y) => { if (hasId(id) && onSetAside) onSetAside(id, gi, x, y); };
 
   const pan = Gesture.Pan()
     .activeOffsetX([-GRAB_OFFSET, GRAB_OFFSET])
@@ -210,11 +211,14 @@ export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, 
       // is, a big upward drag sets a card aside (not discard), so lifting onto the scratch tray
       // never reads as a discard. Discard then needs the pile itself or a flick.
       const inDiscard = nearDiscard || (canDisc && !haveRect && up >= asideMax);
-      const overAside = !inDiscard && up >= asideMin && onSetAside != null;
+      // With a measured tray band (two-row tablet tray), a card is "over the tray" whenever the
+      // finger is at or above the band's bottom edge — so the LOWER row counts, where a pure lift
+      // distance falls short. Otherwise use the lift threshold (phone single-row / landscape).
+      const overAside = !inDiscard && onSetAside != null && (trayRect && trayRect.value ? e.absoluteY <= trayRect.value.bottom : up >= asideMin);
       if (trayActive) trayActive.value = overAside ? 1 : 0;
       if (dropActive) dropActive.value = inDiscard ? 1 : 0;
       // Highlight the stack the card would join (or none = new stack) as you hover.
-      if (hoverGroup) hoverGroup.value = overAside ? groupAtX(asideRanges ? asideRanges.value : null, e.absoluteX) : -2;
+      if (hoverGroup) hoverGroup.value = overAside ? groupAtX(asideRanges ? asideRanges.value : null, e.absoluteX, e.absoluteY) : -2;
       if (inDiscard || overAside) return; // lifting out (discard / set aside) — hold the order
       // Live reorder: as the finger crosses into a new slot, move the card there now
       // so the neighbour eases to its final position immediately.
@@ -247,7 +251,9 @@ export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, 
       // Discard only on the pile itself or a flick up; the big-lift distance is a fallback for
       // before the pile rect is measured, so lifting a card onto the scratch tray never discards.
       const wantDiscard = canDisc && (nearDiscard || flungUp || (!haveRect && up >= asideMax));
-      const wantAside = !wantDiscard && up >= asideMin && onSetAside != null;
+      // Same tray-band test as the hover above: a drop anywhere in the band sets aside (lower row
+      // included); the exact row is derived from dropY in setAsideOne. Fallback = lift threshold.
+      const wantAside = !wantDiscard && onSetAside != null && (trayRect && trayRect.value ? e.absoluteY <= trayRect.value.bottom : up >= asideMin);
       if (wantDiscard) {
         if (discardGuardSV.value === 1) {
           // Hold a layable meld — don't burn it. Settle home; the screen asks first.
@@ -267,13 +273,14 @@ export default function Hand({ cards, cardW, overlap, canDiscard, discardGuard, 
         // Set the card aside onto the tray. It leaves the main hand (which re-renders
         // without it); clear the grab now so nothing is left floating.
         const sid = grabbedId.value;
-        const gi = groupAtX(asideRanges ? asideRanges.value : null, e.absoluteX); // stack under the finger, or -1 = new
+        const gi = groupAtX(asideRanges ? asideRanges.value : null, e.absoluteX, e.absoluteY); // stack under the finger, or -1 = new
+        const dropY = e.absoluteY;
         if (dragActive) dragActive.value = 0;
         grabScale.value = withTiming(1, DROP);
         ty.value = withTiming(0, DROP);
         tx.value = withTiming(0, DROP);
         grabbedId.value = ''; grabbedIndex.value = -1;
-        runOnJS(doSetAside)(sid, gi, e.absoluteX);
+        runOnJS(doSetAside)(sid, gi, e.absoluteX, dropY);
       } else {
         // Order is already final (live reorder). Ease this card the last bit into
         // its slot; every other card is already placed, so nothing else moves.

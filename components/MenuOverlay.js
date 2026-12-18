@@ -15,6 +15,7 @@ import { CloseGlyph, BackGlyph } from './MenuGlyphs';
 export default function MenuOverlay({
   visible, onClose, onNewGame, onReplayIntro, history, onResetStats,
   panelTop = 0, panelHeight = 0, panelLeft = 16, panelRight = 16, stripTop = 0, stripRight = 8, stripStep = 46,
+  tablet = false, uik = 1,
 }) {
   const { theme, mode, setMode, cardBack, setCardBack, playerNames, setPlayerNames, randomizeOrder, setRandomizeOrder } = useTheme();
   const { width } = useWindowDimensions();
@@ -38,12 +39,14 @@ export default function MenuOverlay({
         left: panelLeft, right: panelRight, top: panelTop, height: panelHeight,
         backgroundColor: theme.paper, borderColor: theme.line,
       }]}>
-        <Text style={[styles.title, { color: theme.ink }]} numberOfLines={1}>{title}</Text>
-        <View style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <Text style={[styles.title, tablet && { fontSize: Math.round(24 * uik), paddingBottom: 10 }, { color: theme.ink }]} numberOfLines={1}>{title}</Text>
+        <View style={[{ flex: 1, minHeight: 0, overflow: 'hidden' }, tablet && { paddingTop: Math.round(10 * uik) }]}>
           <MenuContent
             view={view}
             setView={setView}
             theme={theme}
+            tablet={tablet}
+            uik={uik}
             mode={mode}
             setMode={setMode}
             cardBack={cardBack}

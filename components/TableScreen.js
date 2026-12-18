@@ -146,8 +146,14 @@ const LS_PANEL_BDY = 0.055;
 // cards stay ONE consistent size every round instead of shrinking as the deal grows.
 const MAX_HAND_CARDS = ROUNDS.reduce((m, r) => Math.max(m, r.deal), 0) + 1;
 
-function handCardSize(count, available, maxW = 82) {
-  const cardW = Math.min(maxW, Math.max(54, available / (count * 0.62)));
+// Tablet portrait packs the hand looser than phone/landscape (0.62): a smaller factor
+// => wider cards at the worst-case (round-12) deal, which sets the fixed size used every
+// round. 0.54 bumps the round-12 card ~19% (74→~88pt on an iPad mini) while the visible
+// sliver stays ~45pt, so overlapped cards read exactly as before, just larger graphics.
+const TAB_PT_PACKING = 0.54;
+
+function handCardSize(count, available, maxW = 82, packing = 0.62) {
+  const cardW = Math.min(maxW, Math.max(54, available / (count * packing)));
   const totalFlat = cardW * count;
   const overlap = totalFlat > available ? (totalFlat - available) / (count - 1) : 18;
   return { cardW, overlap: Math.min(overlap, cardW * 0.55) };
@@ -161,11 +167,12 @@ const TRAY_DROP = { duration: 150 }; // the grabbed card settling into its slot 
 
 // Which set-aside stack (if any) sits under window-x `x`. ranges is [{l,r,gi}];
 // returns that stack's group index, or -1 for "none — empty space / new stack".
-function groupAtX(ranges, x) {
+function groupAtX(ranges, x, y) {
   'worklet';
   if (!ranges) return -1;
   for (let i = 0; i < ranges.length; i++) {
-    if (x >= ranges[i].l && x <= ranges[i].r) return ranges[i].gi;
+    const r = ranges[i];
+    if (x >= r.l && x <= r.r && (y == null || r.t == null || (y >= r.t && y <= r.b))) return r.gi;
   }
   return -1;
 }
@@ -285,7 +292,7 @@ function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, 
         runOnJS(onTrayAction)(gid, 'move', g2, hoverIndex.value);
       } else if (g2 < 0) {
         trayDrag.id.value = ''; trayDrag.outId.value = gid;
-        runOnJS(onTrayAction)(gid, 'new', -1, 0, e.absoluteX); // pulled into empty space → stack at the drop X
+        runOnJS(onTrayAction)(gid, 'new', -1, 0, e.absoluteX, e.absoluteY); // pulled into empty space → stack at the drop X + row
       } else {
         // Own stack (already reordered live): ease the grabbed card the last bit into its slot.
         const slotX = liveIdx.value * step;
@@ -320,7 +327,7 @@ function AsideGroup({ gi, cards, cardW, step, hotColor, hoverGroup, hoverIndex, 
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View
-        onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; onGroupLayout(gi, x, w); }}
+        onLayout={(e) => { const { x, y, width: w, height: h } = e.nativeEvent.layout; onGroupLayout(gi, x, w, y, h); }}
         style={[styles.trayGroup, { width, height: cardH + 4 }, posStyle, hot]}
       >
         {cards.map((c, idx) => (
@@ -487,7 +494,7 @@ function OpponentPanel({ player, theme, isDealer, isTurn, onDraw, drawable, comp
 // iOS Modal can leave a native layer that swallows the first touch on the view
 // underneath after it dismisses, which was killing the footer's Next Round
 // button. As a plain View it just unmounts, so the board is instantly live.
-function ResultOverlay({ state, theme, onDismiss, shift = 0, shiftY = 0 }) {
+function ResultOverlay({ state, theme, onDismiss, shift = 0, shiftY = 0, tablet = false, uik = 1, cardW = 0 }) {
   const isOver = state.phase === 'gameOver';
   const snap = state.roundSnapshots[state.roundSnapshots.length - 1];
   const standings = G.standings(state);
@@ -506,6 +513,18 @@ function ResultOverlay({ state, theme, onDismiss, shift = 0, shiftY = 0 }) {
             .sort((a, b) => a.total - b.total) // lowest total on top — climbing the board
         : []);
 
+  // Tablet: bigger type + a wider card (the same scaling the tap-SCORE modal uses), since the
+  // end-of-hand scores read small on the big screen. R scales per device via uik; the numeric
+  // columns widen with the font so bigger totals don't clip.
+  const R = (v) => Math.round(v * uik);
+  const bigTitle = tablet ? { fontSize: R(28) } : null;
+  const bigSub = tablet ? { fontSize: R(22), marginBottom: R(18) } : null;
+  const bigName = tablet ? { fontSize: R(22) } : null;
+  const bigTotal = tablet ? { fontSize: R(22), width: R(60) } : null;
+  const bigPts = tablet ? { fontSize: R(20), width: R(58) } : null;
+  const bigPrefix = tablet ? { fontSize: R(18), width: R(62) } : null;
+  const bigHint = tablet ? { fontSize: R(16), marginTop: R(20) } : null;
+
   // Rendered identically to the tap-SCORE modal: a native full-screen Modal that
   // centres on the raw screen, then nudged onto the BOARD's centre by the same
   // `shift` (lsCenterShift). This guarantees the end-of-hand popup lands in the
@@ -513,42 +532,42 @@ function ResultOverlay({ state, theme, onDismiss, shift = 0, shiftY = 0 }) {
   return (
     <Modal supportedOrientations={['landscape']} transparent visible animationType="fade" onRequestClose={onDismiss}>
       <Pressable style={[styles.overlay, { backgroundColor: theme.overlay }]} onPress={onDismiss}>
-        <View style={[styles.resultCard, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
-          <Text style={[styles.resultTitle, { color: theme.ink }]}>
+        <View style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, tablet && { padding: 22 }, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
+          <Text style={[styles.resultTitle, bigTitle, { color: theme.ink }]}>
             {isOver ? `${standings[0].name} wins!` : `Round ${snap ? snap.round : ''} complete`}
           </Text>
           {!isOver && snap ? (
-            <Text style={[styles.resultSub, { color: theme.inkSoft }]}>
+            <Text style={[styles.resultSub, bigSub, { color: theme.inkSoft }]}>
               Wild was {snap.wild}{snap.mult > 1 ? `  ·  ×${snap.mult}` : ''}
             </Text>
         ) : (
-          <Text style={[styles.resultSub, { color: theme.inkSoft }]}>Final standings — low score wins</Text>
+          <Text style={[styles.resultSub, bigSub, { color: theme.inkSoft }]}>Final standings — low score wins</Text>
         )}
 
         <View style={styles.resultRows}>
           {rows.map((r, i) => (
-            <View key={i} style={[styles.resultRow, { borderColor: theme.line }]}>
-              <Text style={[styles.resultName, { color: theme.ink }]} numberOfLines={1}>
+            <View key={i} style={[styles.resultRow, tablet && { paddingVertical: 14 }, { borderColor: theme.line }]}>
+              <Text style={[styles.resultName, bigName, { color: theme.ink }]} numberOfLines={1}>
                 {i === 0 ? '★ ' : ''}{r.name}
               </Text>
               {isOver ? (
-                <Text style={[styles.colTotal, { color: theme.ink }]} numberOfLines={1}>{r.primary}</Text>
+                <Text style={[styles.colTotal, bigTotal, { color: theme.ink }]} numberOfLines={1}>{r.primary}</Text>
               ) : (
                 <>
-                  <Text style={[styles.colPrefix, { color: theme.inkSoft }]} numberOfLines={1}>
+                  <Text style={[styles.colPrefix, bigPrefix, { color: theme.inkSoft }]} numberOfLines={1}>
                     {!r.slid && r.base != null ? `${r.base} →` : ''}
                   </Text>
-                  <Text style={[styles.colPts, { color: theme.inkSoft }]} numberOfLines={1}>
+                  <Text style={[styles.colPts, bigPts, { color: theme.inkSoft }]} numberOfLines={1}>
                     {r.slid ? 'Slid' : `+${r.primary}`}
                   </Text>
-                  <Text style={[styles.colTotal, { color: theme.ink }]} numberOfLines={1}>{r.total}</Text>
+                  <Text style={[styles.colTotal, bigTotal, { color: theme.ink }]} numberOfLines={1}>{r.total}</Text>
                 </>
               )}
             </View>
           ))}
         </View>
 
-        <Text style={[styles.resultHint, { color: theme.inkSoft }]}>Tap anywhere to close</Text>
+        <Text style={[styles.resultHint, bigHint, { color: theme.inkSoft }]}>Tap anywhere to close</Text>
         </View>
       </Pressable>
     </Modal>
@@ -574,7 +593,7 @@ function ScoresOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0,
           <Text style={[styles.resultSub, bigSub, { color: theme.inkSoft }]}>
             Through round {state.round} of 12 — low score wins
           </Text>
-          <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 2 }} showsVerticalScrollIndicator={false}>
+          <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 2 }} showsVerticalScrollIndicator={false} alwaysBounceVertical={false}>
             {standings.map((s, i) => (
               <View key={i} style={[styles.resultRow, tablet && { paddingVertical: 14 }, { borderColor: theme.line }]}>
                 <Text style={[styles.resultName, bigName, { color: theme.ink }]} numberOfLines={1}>
@@ -612,7 +631,7 @@ function RoundsOverlay({ state, theme, onClose, shift = 0, shiftY = 0, maxH = 0,
       <View style={[styles.overlay, { backgroundColor: theme.overlay }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[styles.resultCard, cardW ? { width: cardW, maxWidth: cardW } : null, sizeStyle, tablet && { padding: 22 }, { backgroundColor: theme.paper, borderColor: theme.line, transform: [{ translateX: shift }, { translateY: shiftY }] }]}>
-          <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 4 }} showsVerticalScrollIndicator={false}>
+          <ScrollView style={fixed ? { flex: 1 } : { flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 4 }} showsVerticalScrollIndicator={false} alwaysBounceVertical={false}>
             <Text style={[styles.resultTitle, bigTitle, { color: theme.ink }]}>Rounds &amp; Wilds</Text>
             <Text style={[styles.resultSub, bigSub, { color: theme.inkSoft }]}>
               The wild rank changes every round · jokers are always wild
@@ -842,7 +861,25 @@ export default function TableScreen({ onReplayIntro }) {
   // count between renders and crashes React ("Rendered more hooks than during the previous
   // render"). Folded is always portrait, so the folded button size is based on the portrait
   // card cap (identical to the portrait slot size slotCardW uses below).
-  const PT_CARD_CAP = 74;                                  // portrait card-width cap (matches handCardSize maxW)
+  // Phone portrait caps at 74; tablet portrait sizes the card for the round-12 worst case
+  // (MAX_HAND_CARDS at the looser TAB_PT_PACKING) and holds THAT every round — so the hand,
+  // opponent cards, piles and all the height reserves below scale up together on tablet.
+  const PT_CARD_CAP = tabletPortrait
+    ? Math.round(handCardSize(MAX_HAND_CARDS, width - 32, 999, TAB_PT_PACKING).cardW)
+    : 74;                                                 // portrait card-width cap (matches handCardSize maxW)
+  // Tablet-portrait fine-tuning (phone portrait and landscape are untouched). Taller
+  // message box + action pill and larger helper text, since the bigger cards left the
+  // center cluster looking sparse. Live-tuned, so these are plain knobs.
+  const TP = {
+    msgH: 66,        // message box height (vs PT_CTRL_H 46)
+    msgFont: 16,     // message text (vs msgText 12)
+    actPadV: 20,     // action pill vertical padding (vs slideBtn 14) — drives its height
+    actFont: 18,     // action label (vs btnText 15)
+    slotLabel: 14,   // STOCK / DISCARD labels (vs slotLabel 10)
+    dropFont: 16,    // "Drop Here" / "Empty", stacked (vs emptyText 11)
+    liftFont: 15,    // scratch "lift a card up here" hint (vs trayHint 11)
+    seatGap: 56,     // gap between seat boxes (vs oppRow 26) — spreads Sawyer/Emerson out
+  };
   const ptCtrlW = Math.round((width - 32) * PT_CTRL_FRAC); // portrait control / message width
   const FOLD_ACTION_W = Math.round(PT_CARD_CAP * 2.5);     // folded button WIDTH (wider than a pile)
   const FOLD_ACTION_H = Math.round(PT_CARD_CAP * 0.95);    // folded button HEIGHT (shorter — near square)
@@ -972,6 +1009,15 @@ export default function TableScreen({ onReplayIntro }) {
       });
     }
   };
+  // Window rect of the whole scratch-tray band (both rows), measured off the OUTER dashed box so
+  // it exists even when the tray is empty. The hand's drag gesture uses it so a drop ANYWHERE in
+  // the band — including the lower row, which sits too close to the hand to clear the lift
+  // threshold — sets the card aside; trayBandTop is the row-split reference for rowFromY. Only
+  // populated for the two-row tablet-portrait tray; null elsewhere so phone/landscape keep the
+  // lift-distance path.
+  const trayRect = useSharedValue(null);
+  const trayBandRef = useRef(null);
+  const trayBandTop = useRef(0);
   const discardSlotStyle = useAnimatedStyle(() => ({
     borderColor: dropActive.value ? theme.accent : theme.line,
     transform: [{ scale: withTiming(dropActive.value ? 1.05 : 1, { duration: 120 }) }],
@@ -1000,26 +1046,40 @@ export default function TableScreen({ onReplayIntro }) {
   // outId: the card just released to a different stack / the hand. It's hidden until the
   // re-parent commits, so it doesn't flash at its old slot during the hand-off.
   const trayDrag = { id: useSharedValue(''), startX: useSharedValue(0), tx: useSharedValue(0), ty: useSharedValue(0), ret: useSharedValue(0), outId: useSharedValue('') };
-  const groupLayouts = useRef([]);   // per-stack {x,w} relative to the tray row
+  const groupLayouts = useRef([]);   // per-stack {x,w,y,h} relative to the tray row (y/h for 2-row trays)
   const trayRowRef = useRef(null);
   const trayWinLeft = useRef(0);
   const trayWinWidth = useRef(0);
+  const trayWinTop = useRef(0);       // tray window-Y, so a drop's row can be derived from its Y
   const [, forceTrayTick] = useState(0); // bump to re-render free-placed stacks when the tray geometry is (re)measured
   const recomputeRanges = () => {
     const ranges = [];
     groupLayouts.current.forEach((L, gi) => {
-      if (L && gi < asideGroups.length) ranges.push({ l: trayWinLeft.current + L.x, r: trayWinLeft.current + L.x + L.w, gi });
+      if (L && gi < asideGroups.length) ranges.push({
+        l: trayWinLeft.current + L.x, r: trayWinLeft.current + L.x + L.w,
+        t: trayWinTop.current + (L.y || 0), b: trayWinTop.current + (L.y || 0) + (L.h || 0), gi,
+      });
     });
     asideRanges.value = ranges;
   };
-  const onGroupLayout = (gi, x, w) => { groupLayouts.current[gi] = { x, w }; recomputeRanges(); };
+  const onGroupLayout = (gi, x, w, y, h) => { groupLayouts.current[gi] = { x, w, y, h }; recomputeRanges(); };
   const measureTrayRow = () => {
     if (trayRowRef.current && trayRowRef.current.measureInWindow) {
       trayRowRef.current.measureInWindow((x, y, w) => {
-        const changed = trayWinLeft.current !== x || trayWinWidth.current !== w;
-        trayWinLeft.current = x; trayWinWidth.current = w;
+        const changed = trayWinLeft.current !== x || trayWinWidth.current !== w || trayWinTop.current !== y;
+        trayWinLeft.current = x; trayWinWidth.current = w; trayWinTop.current = y;
         recomputeRanges();
         if (changed) forceTrayTick((t) => t + 1);
+      });
+    }
+  };
+  // Measure the outer tray band (always present, empty or filled) → the band rect for the hand's
+  // drag gesture and the row-split reference. Only the two-row tablet tray uses it.
+  const measureTrayBand = () => {
+    if (trayBandRef.current && trayBandRef.current.measureInWindow) {
+      trayBandRef.current.measureInWindow((x, y, w, h) => {
+        trayBandTop.current = y;
+        trayRect.value = (tabletPortrait && h > 0) ? { top: y, bottom: y + h } : null;
       });
     }
   };
@@ -1042,7 +1102,7 @@ export default function TableScreen({ onReplayIntro }) {
     setAsideGroups((prev) => {
       let changed = false;
       const next = prev
-        .map((g) => { const ng = g.ids.filter((id) => ids.indexOf(id) >= 0); if (ng.length !== g.ids.length) changed = true; return { x: g.x, ids: ng }; })
+        .map((g) => { const ng = g.ids.filter((id) => ids.indexOf(id) >= 0); if (ng.length !== g.ids.length) changed = true; return { x: g.x, row: g.row || 0, ids: ng }; })
         .filter((g) => g.ids.length > 0);
       if (next.length !== prev.length) changed = true;
       return changed ? next : prev;
@@ -1106,18 +1166,18 @@ export default function TableScreen({ onReplayIntro }) {
   const newAnchorX = (dropX) => (dropX == null ? trayWinLeft.current + trayWinWidth.current / 2 : dropX);
   // Drop a lifted card onto stack `gi` at the drop position (join / order within it),
   // or into empty space (gi < 0 → a NEW free-placed stack anchored at the drop point).
-  const setAsideOne = (id, gi, dropX) => setAsideGroups((prev) => {
-    const cleaned = prev.map((g) => ({ x: g.x, ids: g.ids.filter((x) => x !== id) })); // id shouldn't be here, but stay safe
+  const setAsideOne = (id, gi, dropX, dropY) => setAsideGroups((prev) => {
+    const cleaned = prev.map((g) => ({ x: g.x, row: g.row || 0, ids: g.ids.filter((x) => x !== id) })); // id shouldn't be here, but stay safe
     if (gi != null && gi >= 0 && gi < cleaned.length) {
       const idx = insertIndexForGroup(gi, dropX, cleaned[gi].ids.length);
-      return cleaned.map((g, i) => { if (i !== gi) return g; const c = g.ids.slice(); c.splice(idx, 0, id); return { x: g.x, ids: c }; }).filter((g) => g.ids.length > 0);
+      return cleaned.map((g, i) => { if (i !== gi) return g; const c = g.ids.slice(); c.splice(idx, 0, id); return { x: g.x, row: g.row, ids: c }; }).filter((g) => g.ids.length > 0);
     }
-    return cleaned.filter((g) => g.ids.length > 0).concat([{ x: newAnchorX(dropX), ids: [id] }]);
+    return cleaned.filter((g) => g.ids.length > 0).concat([{ x: newAnchorX(dropX), row: rowFromY(dropY), ids: [id] }]);
   });
-  const returnOne = (id) => setAsideGroups((prev) => prev.map((g) => ({ x: g.x, ids: g.ids.filter((x) => x !== id) })).filter((g) => g.ids.length > 0));
+  const returnOne = (id) => setAsideGroups((prev) => prev.map((g) => ({ x: g.x, row: g.row || 0, ids: g.ids.filter((x) => x !== id) })).filter((g) => g.ids.length > 0));
   // Live reorder of a card within its own stack (called repeatedly as you drag sideways).
   const onReorderWithin = (id, toIdx) => setAsideGroups((prev) => {
-    const groups = prev.map((g) => ({ x: g.x, ids: g.ids.slice() }));
+    const groups = prev.map((g) => ({ x: g.x, row: g.row || 0, ids: g.ids.slice() }));
     const gi = groups.findIndex((g) => g.ids.indexOf(id) >= 0);
     if (gi < 0) return prev;
     const ids = groups[gi].ids;
@@ -1132,20 +1192,20 @@ export default function TableScreen({ onReplayIntro }) {
   });
   // A scratch card was dragged: 'return' to hand, 'move' onto stack `target` at slot
   // `insertAt` (join another stack, or reorder within its own), or 'new' free-placed stack.
-  const onTrayAction = (id, action, target, insertAt, dropX) => {
+  const onTrayAction = (id, action, target, insertAt, dropX, dropY) => {
     if (action === 'return') { returnOne(id); return; }
     setAsideGroups((prev) => {
-      const groups = prev.map((g) => ({ x: g.x, ids: g.ids.slice() }));
+      const groups = prev.map((g) => ({ x: g.x, row: g.row || 0, ids: g.ids.slice() }));
       const fromGi = groups.findIndex((g) => g.ids.indexOf(id) >= 0);
       if (fromGi < 0) return prev;
-      groups[fromGi] = { x: groups[fromGi].x, ids: groups[fromGi].ids.filter((x) => x !== id) };
+      groups[fromGi] = { x: groups[fromGi].x, row: groups[fromGi].row, ids: groups[fromGi].ids.filter((x) => x !== id) };
       if (action === 'move' && target >= 0 && target < groups.length) {
         let idx = insertAt == null ? groups[target].ids.length : insertAt;
         if (idx < 0) idx = 0;
         if (idx > groups[target].ids.length) idx = groups[target].ids.length;
         groups[target].ids.splice(idx, 0, id);
       } else {
-        groups.push({ x: newAnchorX(dropX), ids: [id] }); // 'new' free-placed at the drop point
+        groups.push({ x: newAnchorX(dropX), row: rowFromY(dropY), ids: [id] }); // 'new' free-placed at the drop point + row
       }
       return groups.filter((g) => g.ids.length > 0);
     });
@@ -1175,7 +1235,12 @@ export default function TableScreen({ onReplayIntro }) {
   // Size the hand for the round's full draw (deal + 1) and hold that size all
   // round, so cards never resize as you discard or lay down. HAND_RESERVE fixes
   // the hand area's height, so it stays put when the hand empties on a slide.
-  const sz = handCardSize(Math.max(round.deal + 1, hand.length), available, isLandscape ? 52 : 74);
+  const sz = handCardSize(
+    Math.max(round.deal + 1, hand.length),
+    available,
+    isLandscape ? 52 : PT_CARD_CAP,
+    tabletPortrait ? TAB_PT_PACKING : 0.62,
+  );
   // Reserves are based on the card-size CAP, not this round's actual card size, so the
   // opponent row, scratch shelf and hand area keep a constant height every round. The
   // deal grows each round (smaller cards), but these heights no longer change — so the
@@ -1346,6 +1411,17 @@ export default function TableScreen({ onReplayIntro }) {
     trayCardW = lsCardW; // tray cards match the hand card graphics
     trayStep = Math.max(12, Math.round(trayCardW * 0.52));
   }
+  if (tabletPortrait) {
+    trayCardW = baseTrayW; // full-size tray cards — the two rows give the room
+    trayStep = Math.max(12, Math.round(trayCardW * 0.52));
+  }
+  // Two-row scratch tray (tablet portrait): stacks carry a row (0=top, 1=bottom) picked by
+  // where you release them vertically; trayRowStep is one row's height (card + gap), and
+  // rowFromY maps a window-Y drop to its row. Everything else stays single-row (trayRows 1).
+  const trayRows = tabletPortrait ? 2 : 1;
+  const TRAY_ROW_GAP = 8;
+  const trayRowStep = Math.round(trayCardW * CARD_ASPECT) + TRAY_ROW_GAP;
+  const rowFromY = (dropY) => (trayRows > 1 && dropY != null && (dropY - trayBandTop.current) >= trayRowStep) ? 1 : 0;
   const lsCount = Math.max(1, hand.length);
   const lsFlat = lsFixedCardW * lsCount;
   // Cards always FAN at a constant overlap (LS_FAN), so a hand looks the same whether you hold 9 or
@@ -1491,8 +1567,25 @@ export default function TableScreen({ onReplayIntro }) {
   // top-right control strip. Keeping it off the crease follows Apple's Duo guidance and
   // flows into laptop mode, where the content lives in the top half.
   const ptCreaseY = Math.round(winH * FOLD_HINGE_FRAC);
-  const ptMenuTop = insets.top + 8;                            // top aligns with the hamburger's top
-  const ptMenuH = Math.max(160, ptCreaseY - FOLD_HINGE_GAP - 5 - ptMenuTop); // full gap (+5) so it clears the crease
+  // Tablet portrait moved the hamburger DOWN onto the HUD band, so the menu panel and its
+  // ✕/‹ control strip follow it down (phone/Duo keep the top-of-frame spot). One source for
+  // the hamburger's local top — shared by its render below and by the menu anchors here.
+  const ptHamLocalTop = tabletPortrait ? (Math.round(width * 0.028) + 4 + Math.round(ptHudBackdropH / 2) - 18) : 6;
+  // Portrait tablet font factor — the modal analogue of landscape's tUIK (≈0.74 on the mini,
+  // 1.0 on a big iPad), so Menu / Rounds / Scores text scales like the landscape panels.
+  const tUIKp = tabletPortrait ? Math.min(1, ptHudFrameH / 978) : 1;
+  // Scores reads small at tUIKp and there's screen to spare, so the Scores modal (on-demand
+  // AND the after-hand result) gets a larger factor of its own — ≥1.0 on any tablet portrait.
+  const tUIKpScore = tabletPortrait ? Math.min(1.1, Math.max(1, ptHudFrameH / 900)) : 1;
+  const ptHamScreenTop = insets.top + 2 + ptHamLocalTop;      // hamburger top in the menu's (screen) coords
+  const ptStripTop = ptHamScreenTop + (LS_MENU_BTN_H + LS_MENU_STRIP_GAP); // ✕ one step below the hamburger
+  // Tablet portrait: the panel top aligns with the ✕ (so the column reads hamburger → ✕ → panel
+  // edge) and the panel is tall enough that Settings — the longest view — shows without scrolling.
+  // Phone/Duo keep the hamburger-aligned top and the crease-bounded height.
+  const ptMenuTop = tabletPortrait ? ptStripTop : ptHamScreenTop;
+  const ptMenuH = tabletPortrait
+    ? Math.round(winH * 0.70)
+    : Math.max(160, ptCreaseY - FOLD_HINGE_GAP - 5 - ptMenuTop); // full gap (+5) so it clears the crease
   // Reserve a right strip for the vertical control column (hamburger / ✕ / ‹), then center
   // the panel on the players' cards in the width that's left — biased right toward them.
   const ptStripColW = 64;
@@ -1500,7 +1593,6 @@ export default function TableScreen({ onReplayIntro }) {
   const ptMenuNudgeX = Math.round(width * 0.03);
   const ptMenuLeft = Math.round(ptMenuFrameW * 0.06) + ptMenuNudgeX;
   const ptMenuRight = (width - Math.round(ptMenuFrameW * 0.94)) - ptMenuNudgeX;
-  const ptStripTop = insets.top + 8 + (LS_MENU_BTN_H + LS_MENU_STRIP_GAP); // ✕ one step below the hamburger
   // Landscape action-button text: center it in the tall button (the portrait
   // lineHeight/optical-lift nudge pushes it off-center when the button fills its box).
   const lsBtnTextStyle = { fontSize: lsActionFont, lineHeight: Math.round(lsActionFont * 1.12), transform: [{ translateY: 0 }] };
@@ -1571,13 +1663,13 @@ export default function TableScreen({ onReplayIntro }) {
       <View style={{ width: slotCardW, height: slotCardH, alignItems: 'center', justifyContent: 'center' }}>
         {stockEmpty ? (
           <View style={[styles.emptySlot, { borderColor: theme.line, width: '100%', height: '100%' }]}>
-            <Text style={[styles.emptyText, isLandscape && { fontSize: lsSlotLabel }, { color: theme.inkSoft }]}>Empty</Text>
+            <Text style={[styles.emptyText, isLandscape && { fontSize: lsSlotLabel }, tabletPortrait && { fontSize: TP.dropFont }, { color: theme.inkSoft }]}>Empty</Text>
           </View>
         ) : (
           <CardBack width={slotCardW} />
         )}
       </View>
-      <Text numberOfLines={1} adjustsFontSizeToFit={!isLandscape} style={[styles.slotLabel, isLandscape && lsSlotLabelStyle, { color: theme.inkSoft }]}>Stock</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit={!isLandscape} style={[styles.slotLabel, isLandscape && lsSlotLabelStyle, tabletPortrait && { fontSize: TP.slotLabel }, { color: theme.inkSoft }]}>Stock</Text>
     </Pressable>
   );
 
@@ -1596,7 +1688,7 @@ export default function TableScreen({ onReplayIntro }) {
             <Card rank={myDiscardTop.rank} suit={myDiscardTop.suit} width={slotCardW} />
           ) : (
             <View style={[styles.emptySlot, { borderColor: theme.line, width: '100%', height: '100%' }]}>
-              <Text style={[styles.emptyText, isLandscape && { fontSize: lsSlotLabel }, { color: theme.inkSoft }]}>Drop Here</Text>
+              <Text numberOfLines={2} style={[styles.emptyText, isLandscape && { fontSize: lsSlotLabel }, tabletPortrait && { fontSize: TP.dropFont, lineHeight: Math.round(TP.dropFont * 1.12) }, { color: theme.inkSoft }]}>{tabletPortrait ? 'Drop\nHere' : 'Drop Here'}</Text>
             </View>
           )}
         </Pressable>
@@ -1604,7 +1696,7 @@ export default function TableScreen({ onReplayIntro }) {
           <View pointerEvents="none" style={{ position: 'absolute', left: -3, right: -3, top: -3, bottom: -3, borderWidth: 2, borderColor: theme.accent, borderRadius: Math.round(slotCardW * 0.14) }} />
         ) : null}
       </View>
-      <Text numberOfLines={1} adjustsFontSizeToFit={!isLandscape} style={[styles.slotLabel, isLandscape && lsSlotLabelStyle, { color: theme.inkSoft }]}>Discard</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit={!isLandscape} style={[styles.slotLabel, isLandscape && lsSlotLabelStyle, tabletPortrait && { fontSize: TP.slotLabel }, { color: theme.inkSoft }]}>Discard</Text>
     </Animated.View>
   );
 
@@ -1615,7 +1707,7 @@ export default function TableScreen({ onReplayIntro }) {
   // meld tray on your final turn.
   const msgInner = (
     <>
-      <Text numberOfLines={3} adjustsFontSizeToFit style={[styles.msgText, isLandscape && { fontSize: lsMsgFont }, { color: theme.inkSoft }]}>{shortMessage}</Text>
+      <Text numberOfLines={3} adjustsFontSizeToFit style={[styles.msgText, isLandscape && { fontSize: lsMsgFont }, tabletPortrait && { fontSize: TP.msgFont }, { color: theme.inkSoft }]}>{shortMessage}</Text>
     </>
   );
 
@@ -1630,12 +1722,12 @@ export default function TableScreen({ onReplayIntro }) {
     { label: idleLabel, bg: theme.line, color: theme.inkSoft, idle: true };
 
   const actionButton = actionSpec.idle ? (
-    <View style={[styles.slideBtn, isLandscape && styles.slideBtnLs, { backgroundColor: actionSpec.bg }]}>
-      <Text style={[styles.btnText, (isLandscape ? lsBtnTextStyle : ptBtnTextStyle), { color: actionSpec.color }]} numberOfLines={1} adjustsFontSizeToFit={isLandscape}>{actionSpec.label}</Text>
+    <View style={[styles.slideBtn, isLandscape && styles.slideBtnLs, tabletPortrait && { paddingVertical: TP.actPadV }, { backgroundColor: actionSpec.bg }]}>
+      <Text style={[styles.btnText, (isLandscape ? lsBtnTextStyle : ptBtnTextStyle), tabletPortrait && { fontSize: TP.actFont, lineHeight: Math.round(TP.actFont * 1.3) }, { color: actionSpec.color }]} numberOfLines={1} adjustsFontSizeToFit={isLandscape}>{actionSpec.label}</Text>
     </View>
   ) : (
-    <Pressable onPress={actionSpec.onPress} disabled={actionSpec.disabled} style={[styles.slideBtn, isLandscape && styles.slideBtnLs, { backgroundColor: actionSpec.bg }]}>
-      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.btnText, (isLandscape ? lsBtnTextStyle : ptBtnTextStyle), { color: actionSpec.color }]}>{actionSpec.label}</Text>
+    <Pressable onPress={actionSpec.onPress} disabled={actionSpec.disabled} style={[styles.slideBtn, isLandscape && styles.slideBtnLs, tabletPortrait && { paddingVertical: TP.actPadV }, { backgroundColor: actionSpec.bg }]}>
+      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.btnText, (isLandscape ? lsBtnTextStyle : ptBtnTextStyle), tabletPortrait && { fontSize: TP.actFont, lineHeight: Math.round(TP.actFont * 1.3) }, { color: actionSpec.color }]}>{actionSpec.label}</Text>
     </Pressable>
   );
 
@@ -1791,6 +1883,7 @@ export default function TableScreen({ onReplayIntro }) {
       dropActive={dropActive}
       dragActive={dragActive}
       discardRect={discardRect}
+      trayRect={trayRect}
     />
   );
 
@@ -1842,7 +1935,7 @@ export default function TableScreen({ onReplayIntro }) {
   // ---- Shared portrait/folded building blocks. The folded "laptop" layout reuses the
   //      exact same pieces as the portrait column, just split into two halves. ----
   const opponentsRow = (
-    <View style={[styles.oppRow, { minHeight: OPP_ROW_RESERVE, alignItems: 'flex-start', marginTop: PT_OPP_DOWN, transform: [{ translateX: PT_SHIFT_X }] }]}>
+    <View style={[styles.oppRow, { minHeight: OPP_ROW_RESERVE, alignItems: 'flex-start', marginTop: tabletPortrait ? 0 : PT_OPP_DOWN, transform: [{ translateX: PT_SHIFT_X }] }, tabletPortrait && { gap: TP.seatGap }]}>
       {topOpps.map((p) => (
         <OpponentPanel
           key={p.id}
@@ -1854,6 +1947,9 @@ export default function TableScreen({ onReplayIntro }) {
           cardW={sz.cardW}
           nameSize={Math.round(sz.cardW * 0.26)}
           dealerSize={Math.round(sz.cardW * 0.34)}
+          // Tablet portrait: nudge the opponents' dealer "D" right 10 / up 5 off the default
+          // corner (-8,-8). Phone portrait and folded keep the default.
+          dealerBadgeStyle={tabletPortrait ? [styles.dealerBadgeOpp, { top: -13, right: -18 }] : undefined}
           onDraw={() => game.drawDiscard(p.seat)}
         />
       ))}
@@ -1861,7 +1957,7 @@ export default function TableScreen({ onReplayIntro }) {
   );
 
   const messageBox = (
-    <View style={[styles.msg, styles.ptMsgBox, { width: ptCtrlW, height: PT_CTRL_H, backgroundColor: theme.card, borderColor: theme.line }]}>
+    <View style={[styles.msg, styles.ptMsgBox, { width: ptCtrlW, height: tabletPortrait ? TP.msgH : PT_CTRL_H, backgroundColor: theme.card, borderColor: theme.line }]}>
       {msgInner}
     </View>
   );
@@ -1875,7 +1971,13 @@ export default function TableScreen({ onReplayIntro }) {
         <DealerBadge
           theme={theme}
           size={ptDealerSize}
-          style={{ position: 'absolute', right: -Math.round(ptCtrlW * 0.25) - 30, bottom: -Math.round(ptDealerSize * 0.4) - 40, zIndex: 12 }}
+          // Tablet portrait: bottom of the badge flush with the action button's bottom
+          // (bottom:0, since actionWrap's height IS the button), then nudged 20px left of
+          // the phone-portrait spot (right -30 → -10). Phone portrait keeps its own placement.
+          style={[
+            { position: 'absolute', right: -Math.round(ptCtrlW * 0.25) - 30, bottom: -Math.round(ptDealerSize * 0.4) - 40, zIndex: 12 },
+            tabletPortrait && { right: -Math.round(ptCtrlW * 0.25) - 10, bottom: 0 },
+          ]}
         />
       ) : null}
     </View>
@@ -1886,27 +1988,33 @@ export default function TableScreen({ onReplayIntro }) {
   // overlap — a stack can never hide behind another. If the swept row runs past the tray's
   // right edge, the whole thing is pulled back inside.
   const trayStackW = (n) => (n - 1) * trayStep + trayCardW + 4;
+  const trayInnerH = (trayRows - 1) * trayRowStep + Math.round(trayCardW * CARD_ASPECT) + 4;
   const TRAY_STACK_GAP = 12;
   const trayLefts = {};
-  {
-    const items = asideGroups.map((g, gi) => ({ gi, w: trayStackW(g.ids.length), want: Math.max(0, (g.x == null ? 0 : g.x) - trayWinLeft.current - trayCardW / 2) }));
+  const trayTops = {};
+  // Sweep each row independently left→right with a gap so stacks never overlap within a row;
+  // top of each stack = its row * one row-step. Single-row trays just use row 0.
+  for (let r = 0; r < trayRows; r++) {
+    const items = asideGroups
+      .map((g, gi) => ({ gi, row: g.row || 0, w: trayStackW(g.ids.length), want: Math.max(0, (g.x == null ? 0 : g.x) - trayWinLeft.current - trayCardW / 2) }))
+      .filter((it) => it.row === r);
     items.sort((a, b) => a.want - b.want);
     let cursor = 0;
-    items.forEach((it) => { const left = Math.max(it.want, cursor); trayLefts[it.gi] = left; cursor = left + it.w + TRAY_STACK_GAP; });
+    items.forEach((it) => { const left = Math.max(it.want, cursor); trayLefts[it.gi] = left; trayTops[it.gi] = r * trayRowStep; cursor = left + it.w + TRAY_STACK_GAP; });
     const total = cursor - TRAY_STACK_GAP;
     const avail = trayWinWidth.current || total;
     if (total > avail) { const shift = total - avail; items.forEach((it) => { trayLefts[it.gi] = Math.max(0, trayLefts[it.gi] - shift); }); }
   }
   const shelfBlock = (useAside || laidMelds.length > 0) ? (
-    <Animated.View style={[styles.trayRow, { minHeight: tabletLandscape ? Math.round(lsCardW * CARD_ASPECT) + 16 : TRAY_RESERVE }, tabletLandscape && { alignSelf: 'stretch' }, useAside ? trayStyle : styles.trayRowLaid]}>
+    <Animated.View ref={trayBandRef} onLayout={measureTrayBand} style={[styles.trayRow, { minHeight: tabletLandscape ? Math.round(lsCardW * CARD_ASPECT) + 16 : (tabletPortrait ? trayInnerH + 16 : TRAY_RESERVE) }, tabletLandscape && { alignSelf: 'stretch' }, useAside ? trayStyle : styles.trayRowLaid]}>
       {useAside ? (
         handAside.length ? (
-          <View ref={trayRowRef} onLayout={measureTrayRow} style={[styles.trayRowInner, { height: Math.round(trayCardW * CARD_ASPECT) + 4 }]}>
+          <View ref={trayRowRef} onLayout={measureTrayRow} style={[styles.trayRowInner, { height: trayInnerH }]}>
             {asideGroups.map((g, gi) => (
               <AsideGroup
                 key={`g${gi}`}
                 gi={gi}
-                posStyle={{ position: 'absolute', left: trayLefts[gi] || 0, top: 0 }}
+                posStyle={{ position: 'absolute', left: trayLefts[gi] || 0, top: trayTops[gi] || 0 }}
                 cards={g.ids.map((id) => cardById[id]).filter(Boolean)}
                 cardW={trayCardW}
                 step={trayStep}
@@ -1929,7 +2037,7 @@ export default function TableScreen({ onReplayIntro }) {
             ))}
           </View>
         ) : (
-          <Text style={[styles.trayHint, tabletLandscape && { fontSize: lsMsgFont }, { color: theme.inkSoft }]}>Lift a card up here — drop it on a stack to join it, or on empty space to start one</Text>
+          <Text style={[styles.trayHint, tabletLandscape && { fontSize: lsMsgFont }, tabletPortrait && { fontSize: TP.liftFont }, { color: theme.inkSoft }]}>Lift a card up here — drop it on a stack to join it, or on empty space to start one</Text>
         )
       ) : trayLaidShelf}
     </Animated.View>
@@ -2094,7 +2202,7 @@ export default function TableScreen({ onReplayIntro }) {
       <Pressable
         onPress={() => setMenuOpen(true)}
         hitSlop={10}
-        style={[styles.menuBtn, { position: 'absolute', top: tabletPortrait ? Math.round(width * 0.028) + 4 + Math.round(ptHudBackdropH / 2) - 18 : 6, right: 8, zIndex: 30, borderColor: theme.line, backgroundColor: theme.card }]}
+        style={[styles.menuBtn, { position: 'absolute', top: ptHamLocalTop, right: 8, zIndex: 30, borderColor: theme.line, backgroundColor: theme.card }]}
       >
         <Hamburger color={theme.ink} />
       </Pressable>
@@ -2118,11 +2226,11 @@ export default function TableScreen({ onReplayIntro }) {
                 is a fixed height, so the bonus line appears without resizing or shifting
                 anything between normal and bonus rounds. */}
             <View style={{ alignItems: 'center', justifyContent: 'center', marginHorizontal: 11 }}>
-              <Text numberOfLines={1} style={[styles.lsRoundText, { fontSize: 16, color: theme.ink }]}>
+              <Text numberOfLines={1} style={[styles.lsRoundText, { fontSize: tabletPortrait ? 25 : 16, color: theme.ink }]}>
                 Round {round.round} of 12
               </Text>
               {round.mult > 1 ? (
-                <Text numberOfLines={1} style={[styles.headerBonus, { fontSize: 8, marginTop: 1, color: theme.accent }]}>
+                <Text numberOfLines={1} style={[styles.headerBonus, { fontSize: tabletPortrait ? 13 : 8, marginTop: 1, color: theme.accent }]}>
                   {round.mult === 3 ? 'Triple Points' : 'Double Points'}
                 </Text>
               ) : null}
@@ -2197,13 +2305,18 @@ export default function TableScreen({ onReplayIntro }) {
         </>
       ) : null}
 
+      {/* Tablet portrait — even vertical rhythm (like landscape): four EQUAL flex gaps
+          between the HUD-backdrop bottom and the hand top (HUD→seats→center→scratch→hand).
+          This first one sits above the seats; the other three are below. Flexbox measures
+          each band's real height, so the four gaps come out equal with no manual math. */}
+      {tabletPortrait ? <View style={{ flex: 1 }} /> : null}
+
       {/* Top opponents — portrait only; landscape shows them in the header band,
           folded shows them in the top half. */}
       {!isLandscape && !folded ? opponentsRow : null}
 
-      {/* Small flexible gap under the opponents (portrait), so the center row
-          clears them instead of sitting flush. Paired PT_DROP:1 with the big gap
-          below the center row. */}
+      {/* Gap under the opponents. iPhone portrait pairs this 1 with PT_DROP below;
+          tablet portrait makes every gap equal (flex 1). */}
       {!isLandscape && !folded ? <View style={{ flex: 1 }} /> : null}
 
       {/* Middle band. Landscape: message bubble | stock+discard | action button
@@ -2236,11 +2349,10 @@ export default function TableScreen({ onReplayIntro }) {
       </View>
       )}
 
-      {/* Big flexible gap below the center row (portrait): the stock/discard sits
-          in the upper third and the hand drops to the bottom, using the vertical
-          room this orientation has. Weighted PT_DROP:1 against the smaller gap
-          under the opponents (inserted above the center row). */}
-      {!isLandscape && !folded ? <View style={{ flex: PT_DROP }} /> : null}
+      {/* Gap below the center cluster. iPhone portrait weights this PT_DROP so the
+          cluster rides high and the hand drops to the bottom; tablet portrait keeps it
+          equal (flex 1) for the even rhythm. */}
+      {!isLandscape && !folded ? <View style={{ flex: tabletPortrait ? 1 : PT_DROP }} /> : null}
 
       {/* Set-aside tray (portrait): a shelf just above the hand. Folded uses it in the
           bottom half instead. */}
@@ -2254,6 +2366,10 @@ export default function TableScreen({ onReplayIntro }) {
           {shelfBlock}
         </View>
       ) : null}
+
+      {/* Tablet portrait — the fourth equal gap, between the scratch tray and the hand.
+          iPhone portrait keeps the tray flush above the hand (no spacer here). */}
+      {tabletPortrait ? <View style={{ flex: 1 }} /> : null}
 
       {/* Your hand. When you've slid, your hand is empty — so use that space to
           show the melds you laid down, sized to fit, rather than cramming them
@@ -2326,6 +2442,9 @@ export default function TableScreen({ onReplayIntro }) {
           theme={theme}
           shift={lsCenterShift}
           shiftY={foldOverlayShiftY}
+          tablet={tabletPortrait}
+          uik={tUIKpScore}
+          cardW={tabletPortrait ? Math.min(560, Math.round(width * 0.74)) : 0}
           onDismiss={() => setResultOpen(false)}
         />
       ) : null}
@@ -2336,17 +2455,17 @@ export default function TableScreen({ onReplayIntro }) {
           theme={theme}
           shift={0}
           shiftY={foldOverlayShiftY}
-          maxH={tabletLandscape ? tMenuH : overlayMaxH}
-          cardW={tabletLandscape ? tMenuW : overlayCardW}
+          maxH={tabletLandscape ? tMenuH : (tabletPortrait ? Math.round(winH * 0.86) : overlayMaxH)}
+          cardW={tabletLandscape ? tMenuW : (tabletPortrait ? Math.min(560, Math.round(width * 0.74)) : overlayCardW)}
           fixed={overlayFixed}
-          tablet={tabletLandscape}
-          uik={tUIK}
+          tablet={tabletLandscape || tabletPortrait}
+          uik={tabletLandscape ? tUIK : tUIKpScore}
           onClose={() => setShowScores(false)}
         />
       ) : null}
 
       {showRounds ? (
-        <RoundsOverlay state={state} theme={theme} shift={0} shiftY={foldOverlayShiftY} maxH={tabletLandscape ? tMenuH : overlayMaxH} cardW={tabletLandscape ? tMenuW : overlayCardW} fixed={overlayFixed} tablet={tabletLandscape} uik={tUIK} onClose={() => setShowRounds(false)} />
+        <RoundsOverlay state={state} theme={theme} shift={0} shiftY={foldOverlayShiftY} maxH={tabletLandscape ? tMenuH : (tabletPortrait ? Math.round(winH * 0.86) : overlayMaxH)} cardW={tabletLandscape ? tMenuW : (tabletPortrait ? Math.min(480, Math.round(width * 0.62)) : overlayCardW)} fixed={overlayFixed} tablet={tabletLandscape || tabletPortrait} uik={tabletLandscape ? tUIK : tUIKp} onClose={() => setShowRounds(false)} />
       ) : null}
 
       {pendingDiscard != null ? (
@@ -2374,6 +2493,8 @@ export default function TableScreen({ onReplayIntro }) {
         stripTop={ptStripTop}
         stripRight={lsPadR + 8}
         stripStep={lsStripStep}
+        tablet={tabletPortrait}
+        uik={tUIKp}
       />
     </View>
   );
